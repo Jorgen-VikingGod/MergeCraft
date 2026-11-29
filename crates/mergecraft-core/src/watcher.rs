@@ -29,10 +29,13 @@ const MAX_BATCH: Duration = Duration::from_millis(400);
 pub enum WatchEvent {
     /// `git`: refs, HEAD, config or an operation in progress changed, so everything is reloaded.
     /// `index`: only what is staged changed. `worktree`: files that git doesn't ignore changed.
+    /// `at` is when the last of these changes was seen: a refresh started after it has
+    /// read them already.
     Changed {
         git: bool,
         index: bool,
         worktree: bool,
+        at: Instant,
     },
     Error(String),
 }
@@ -306,6 +309,7 @@ fn batch_events(
 ) {
     while let Ok(first) = receiver.recv() {
         let (mut git, mut index, mut worktree) = (false, false, false);
+        let mut at = Instant::now();
         let mut note = |event: notify::Result<Event>| -> std::result::Result<(), String> {
             let event = event.map_err(|error| error.to_string())?;
             // Reads are not changes; reacting to them would make every refresh trigger the next.
@@ -317,8 +321,9 @@ fn batch_events(
                     Some(Kind::Git) => git = true,
                     Some(Kind::Index) => index = true,
                     Some(Kind::Worktree) => worktree = true,
-                    None => {}
+                    None => continue,
                 }
+                at = Instant::now();
             }
             Ok(())
         };
@@ -348,6 +353,7 @@ fn batch_events(
                 git,
                 index,
                 worktree,
+                at,
             });
         }
     }

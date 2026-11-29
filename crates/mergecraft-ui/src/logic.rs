@@ -1022,6 +1022,8 @@ pub type Ticket = (Scope, u64);
 pub struct Refreshes {
     running: Option<(Scope, std::time::Instant, u64)>,
     waiting: Option<Scope>,
+    /// The scope and start of the refresh started last, running or not.
+    last: Option<(Scope, std::time::Instant)>,
 }
 
 impl Refreshes {
@@ -1034,8 +1036,20 @@ impl Refreshes {
     fn start(&mut self, scope: Scope) -> Ticket {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.running = Some((scope, std::time::Instant::now(), id));
+        let now = std::time::Instant::now();
+        self.running = Some((scope, now, id));
+        self.last = Some((scope, now));
         (scope, id)
+    }
+
+    /// Whether a change seen `at` is read already by a refresh of at least `scope`: one that
+    /// started after it, or one waiting to start. After a command its own refresh has read
+    /// what it changed, so the watcher's report of the same changes needs no second one.
+    pub fn covers(&self, scope: Scope, at: std::time::Instant) -> bool {
+        self.waiting >= Some(scope)
+            || self
+                .last
+                .is_some_and(|(last, started)| last >= scope && started > at)
     }
 
     /// A refresh is wanted: the one to start right away, or `None` when it waits.
@@ -1180,6 +1194,28 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Lru<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_seen_before_a_refresh_started_is_read_by_it() {
+        let mut refreshes = Refreshes::default();
+        let before = std::time::Instant::now();
+        assert!(!refreshes.covers(Scope::Status, before));
+        let (_, id) = refreshes.request(Scope::Status).unwrap();
+        assert!(refreshes.covers(Scope::Status, before));
+        assert!(
+            !refreshes.covers(Scope::Full, before),
+            "a status refresh reads no refs"
+        );
+        let after = std::time::Instant::now() + std::time::Duration::from_millis(1);
+        assert!(!refreshes.covers(Scope::Status, after));
+        assert!(refreshes.request(Scope::Full).is_none());
+        assert!(
+            refreshes.covers(Scope::Full, after),
+            "the waiting one starts later"
+        );
+        refreshes.finished(id);
+        assert!(refreshes.covers(Scope::Full, before));
+    }
 
     #[test]
     fn the_cache_drops_what_was_used_longest_ago() {

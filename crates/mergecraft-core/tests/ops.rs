@@ -1768,13 +1768,18 @@ async fn watcher_reports_worktree_and_git_changes() {
     let f = Fixture::with_history();
     let (_handle, mut events) = watching(&f.repo).await;
     f.write("watched.txt", "x\n");
-    assert_eq!(
-        next_change(&mut events).await,
-        Some(WatchEvent::Changed {
-            git: false,
-            index: false,
-            worktree: true
-        })
+    let event = next_change(&mut events).await;
+    assert!(
+        matches!(
+            event,
+            Some(WatchEvent::Changed {
+                git: false,
+                index: false,
+                worktree: true,
+                ..
+            })
+        ),
+        "{event:?}"
     );
     tokio::time::sleep(Duration::from_millis(600)).await;
     while events.try_recv().is_ok() {}
@@ -1821,13 +1826,18 @@ async fn watcher_leaves_out_ignored_files() {
         None
     );
     f.write("kept.txt", "x\n");
-    assert_eq!(
-        next_change(&mut events).await,
-        Some(WatchEvent::Changed {
-            git: false,
-            index: false,
-            worktree: true
-        })
+    let event = next_change(&mut events).await;
+    assert!(
+        matches!(
+            event,
+            Some(WatchEvent::Changed {
+                git: false,
+                index: false,
+                worktree: true,
+                ..
+            })
+        ),
+        "{event:?}"
     );
 }
 
@@ -1836,13 +1846,18 @@ async fn watcher_reports_lock_files_in_the_worktree() {
     let f = Fixture::with_history();
     let (_handle, mut events) = watching(&f.repo).await;
     f.write("Cargo.lock", "x\n");
-    assert_eq!(
-        next_change(&mut events).await,
-        Some(WatchEvent::Changed {
-            git: false,
-            index: false,
-            worktree: true
-        })
+    let event = next_change(&mut events).await;
+    assert!(
+        matches!(
+            event,
+            Some(WatchEvent::Changed {
+                git: false,
+                index: false,
+                worktree: true,
+                ..
+            })
+        ),
+        "{event:?}"
     );
 }
 

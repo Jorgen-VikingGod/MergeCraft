@@ -359,6 +359,7 @@ async fn staging_reloads_the_status_but_not_the_history() {
         git: false,
         index: true,
         worktree: false,
+        at: std::time::Instant::now(),
     };
     let seen = drive(&mut app, Message::Watched(path.clone(), index)).await;
     assert!(!loaded_history(&seen));
@@ -368,6 +369,7 @@ async fn staging_reloads_the_status_but_not_the_history() {
         git: true,
         index: false,
         worktree: false,
+        at: std::time::Instant::now(),
     };
     let seen = drive(&mut app, Message::Watched(path.clone(), git.clone())).await;
     assert!(
@@ -377,6 +379,7 @@ async fn staging_reloads_the_status_but_not_the_history() {
     assert!(!loaded_history(&seen));
 
     // A commit is new history.
+    let during = std::time::Instant::now();
     let seen = drive(
         &mut app,
         Message::Run(Command::Commit {
@@ -388,9 +391,24 @@ async fn staging_reloads_the_status_but_not_the_history() {
     .await;
     assert!(loaded_history(&seen));
     assert_eq!(app.current().unwrap().commits[0].subject, "add new");
+    // The watcher's report of the commit's own changes comes after them: they are read.
+    let own = WatchEvent::Changed {
+        git: true,
+        index: true,
+        worktree: false,
+        at: during,
+    };
+    let seen = drive(&mut app, Message::Watched(path.clone(), own)).await;
+    assert_eq!(seen.len(), 1, "no second refresh: {seen:?}");
 
     // So is one made outside MergeCraft, which only the watcher sees.
     f.commit("b.txt", "changed\n", "made in a terminal");
+    let git = WatchEvent::Changed {
+        git: true,
+        index: false,
+        worktree: false,
+        at: std::time::Instant::now(),
+    };
     drive(&mut app, Message::Watched(path, git)).await;
     assert_eq!(
         app.current().unwrap().commits[0].subject,
@@ -4412,6 +4430,7 @@ async fn a_tab_behind_another_reads_its_changes_when_shown() {
         git: true,
         index: true,
         worktree: true,
+        at: std::time::Instant::now(),
     };
     let (_, spawns) = mergecraft_core::runner::count_spawns(drive(
         &mut app,

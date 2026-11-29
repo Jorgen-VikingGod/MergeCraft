@@ -1096,7 +1096,11 @@ pub async fn refs(repo: &str) -> Result<Refs> {
         ),
         git_unchecked(repo, &["config", "--list", "-z"]),
         lfs_installed(repo),
-        git_if(LFS_FOUND.get() != Some(&false), repo, &LFS_ATTRIBUTE_FILES),
+        git_if(
+            LFS_FOUND.get() != Some(&false),
+            repo,
+            &LFS_TRACKED_ATTRIBUTE_FILES
+        ),
     );
     let (remotes_out, refs_out) = (remotes_out?, refs_out?);
     let remotes = parsers::parse_remotes(&remotes_out.out());
@@ -1154,7 +1158,7 @@ pub async fn refs(repo: &str) -> Result<Refs> {
     if lfs_found? {
         let files = match lfs_files {
             Some(files) => files,
-            None => git_unchecked(repo, &LFS_ATTRIBUTE_FILES).await?,
+            None => git_unchecked(repo, &LFS_TRACKED_ATTRIBUTE_FILES).await?,
         };
         let filter = !value("filter.lfs.process")
             .unwrap_or_default()
@@ -1182,6 +1186,17 @@ const LFS_ATTRIBUTE_FILES: [&str; 7] = [
     "--cached",
     "--others",
     "--exclude-standard",
+    "--",
+    ":(glob)**/.gitattributes",
+];
+
+/// The same for a refresh, which runs on every change: only the tracked ones, from the index,
+/// as listing untracked ones too walks the whole working tree. A new one at the top (what
+/// `git lfs track` writes first) is found on disk by [`lfs_state`]; [`lfs`] lists them all.
+const LFS_TRACKED_ATTRIBUTE_FILES: [&str; 5] = [
+    "ls-files",
+    "-z",
+    "--cached",
     "--",
     ":(glob)**/.gitattributes",
 ];
@@ -1226,6 +1241,9 @@ fn lfs_state(repo: &str, top: Option<&str>, hook: &str, filter: bool, files: &st
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect();
+    if top.is_some_and(|top| Path::new(top).join(".gitattributes").is_file()) {
+        sources.push(".gitattributes".to_owned());
+    }
     sources.sort();
     sources.dedup();
     // The repository's own file first, then the folders' ones.

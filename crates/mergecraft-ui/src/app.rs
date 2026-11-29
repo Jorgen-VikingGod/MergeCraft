@@ -3382,9 +3382,16 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Watched(path, WatchEvent::Changed { git, .. }) => {
+            Message::Watched(path, WatchEvent::Changed { git, at, .. }) => {
                 // Staging or editing files changes only the status; refs, HEAD or config more.
                 let scope = if git { Scope::Full } else { Scope::Status };
+                // Changes a refresh started since has read (a command's own) need no other.
+                if self
+                    .tab_mut(&path)
+                    .is_some_and(|tab| tab.refreshes.covers(scope, at))
+                {
+                    return Task::none();
+                }
                 // A tab behind another reads nothing until it is shown again.
                 if self.current().is_some_and(|tab| tab.path != path) {
                     if let Some(tab) = self.tab_mut(&path) {
