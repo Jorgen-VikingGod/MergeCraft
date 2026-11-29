@@ -232,7 +232,7 @@ repo = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/screenshots
 remote = repo + "-origin.git"
 # What this script creates carries this file (in the repository's .git folder, and in the
 # bare remote): only such folders are ever deleted.
-MARK = "gitcraft-demo-repo"
+MARK = "mergecraft-demo-repo"
 for path, mark in ((repo, os.path.join(repo, ".git", MARK)), (remote, os.path.join(remote, MARK))):
     if os.path.lexists(path):
         if not os.path.isfile(mark):

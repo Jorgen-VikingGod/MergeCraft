@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Takes the README screenshots again, the same way every time.
 
-For each picture it builds Aurora afresh (make-demo-repo.py), starts GitCraft on it with a
-settings folder of its own, opens what the picture shows (GITCRAFT_SHOT_OPEN) and lets the app
-save its window (GITCRAFT_SHOT). The pictures land in docs/screenshots/.
+For each picture it builds Aurora afresh (make-demo-repo.py), starts MergeCraft on it with a
+settings folder of its own, opens what the picture shows (MERGECRAFT_SHOT_OPEN) and lets the app
+save its window (MERGECRAFT_SHOT). The pictures land in docs/screenshots/.
 
     python3 docs/screenshots/take-screenshots.py                  # build, then take them all
     python3 docs/screenshots/take-screenshots.py history-dark     # only these
     python3 docs/screenshots/take-screenshots.py --no-build --out /tmp/shots
     python3 docs/screenshots/take-screenshots.py --list
 
-When the README gets a new picture, add it to SHOTS below (and GITCRAFT_SHOT_OPEN in gui.rs if
+When the README gets a new picture, add it to SHOTS below (and MERGECRAFT_SHOT_OPEN in gui.rs if
 it needs something opened), so the next run takes it the same way.
 
 The window opens at its default size (1280 x 800). The README's pictures are 1920 x 1200, so
@@ -33,7 +33,7 @@ EXPECTED_SIZE = (1920, 1200)
 
 # name: the file in docs/screenshots (without .png)
 # theme: "dark" or "light"
-# open: GITCRAFT_SHOT_OPEN, or None for the history as it opens
+# open: MERGECRAFT_SHOT_OPEN, or None for the history as it opens
 # env: more environment for the app; "{base}" becomes the commit feature/solar-power started from
 SHOTS = [
     {"name": "history-dark", "theme": "dark", "open": None},
@@ -45,8 +45,8 @@ SHOTS = [
         "open": "rebase",
         "env": {
             # The six commits of feature/solar-power, with one of each action.
-            "GITCRAFT_SHOT_REBASE_BASE": "{base}",
-            "GITCRAFT_SHOT_REBASE_ACTIONS": "pick,reword,squash,edit,drop,pick",
+            "MERGECRAFT_SHOT_REBASE_BASE": "{base}",
+            "MERGECRAFT_SHOT_REBASE_ACTIONS": "pick,reword,squash,edit,drop,pick",
         },
     },
     {"name": "commit-menu", "theme": "dark", "open": "branch-menu"},
@@ -64,11 +64,11 @@ def git(*args):
 
 def build():
     print("Building the release binary …")
-    run("cargo", "build", "--release", "-p", "gitcraft-ui", cwd=ROOT)
+    run("cargo", "build", "--release", "-p", "mergecraft-ui", cwd=ROOT)
 
 
 def binary():
-    name = "gitcraft.exe" if os.name == "nt" else "gitcraft"
+    name = "mergecraft.exe" if os.name == "nt" else "mergecraft"
     path = os.path.join(ROOT, "target", "release", name)
     if not os.path.exists(path):
         sys.exit(f"{path} is missing: run without --no-build first.")
@@ -109,19 +109,19 @@ def take(shot, app, out):
         os.remove(raw)
     env = dict(os.environ)
     # Settings from the caller's shell must not change the pictures.
-    for name in ("GITCRAFT_SHOT_OPEN", "GITCRAFT_SHOT_REBASE_BASE",
-                 "GITCRAFT_SHOT_REBASE_ACTIONS", "GITCRAFT_SYSTEM_FRAME", "CRAFT_TITLEBAR"):
+    for name in ("MERGECRAFT_SHOT_OPEN", "MERGECRAFT_SHOT_REBASE_BASE",
+                 "MERGECRAFT_SHOT_REBASE_ACTIONS", "MERGECRAFT_SYSTEM_FRAME", "CRAFT_TITLEBAR"):
         env.pop(name, None)
     env.update({
-        "GITCRAFT_CONFIG_DIR": config,
-        "GITCRAFT_SHOT": raw,
-        "GITCRAFT_TITLEBAR": "app",
+        "MERGECRAFT_CONFIG_DIR": config,
+        "MERGECRAFT_SHOT": raw,
+        "MERGECRAFT_TITLEBAR": "app",
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
         "LANGUAGE": "en",
     })
     if shot.get("open"):
-        env["GITCRAFT_SHOT_OPEN"] = shot["open"]
+        env["MERGECRAFT_SHOT_OPEN"] = shot["open"]
     for name, value in shot.get("env", {}).items():
         env[name] = value.replace("{base}", base)
     try:

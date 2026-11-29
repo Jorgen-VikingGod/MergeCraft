@@ -106,7 +106,7 @@ jobs:
 
       - name: Build installers
         shell: bash
-        working-directory: crates/gitcraft-ui
+        working-directory: crates/mergecraft-ui
         env:
           # The AppImage tools run without needing FUSE on the build machine.
           APPIMAGE_EXTRACT_AND_RUN: 1

@@ -1,4 +1,4 @@
-# Checks GitCraft on Linux, macOS and Windows: format, lints and tests, for every pull
+# Checks MergeCraft on Linux, macOS and Windows: format, lints and tests, for every pull
 # request (main only changes through them), or by hand from the Actions tab.
 # Releases are checked by release.yml, which runs the tests again before it builds the
 # installers.

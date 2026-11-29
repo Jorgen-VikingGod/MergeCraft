@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Drives a running GitCraft through its control server (craft-automation).
+"""Drives a running MergeCraft through its control server (craft-automation).
 
 As a module:
 
-    from control import GitCraft
-    with GitCraft("target/release/gitcraft", repo, config_dir) as app:
+    from control import MergeCraft
+    with MergeCraft("target/release/mergecraft", repo, config_dir) as app:
         app.wait_loaded()
         app.call("ui.open", {"what": "settings"})
         app.call("ui.screenshot", {"path": "settings.png"})
 
 From the command line, a steps file runs one request after the other and prints each reply:
 
-    python3 docs/automation/control.py target/release/gitcraft <repo> steps.json
+    python3 docs/automation/control.py target/release/mergecraft <repo> steps.json
 
     steps.json: [{"method": "ui.menu.invoke", "params": {"path": ["View", "Local changes"]}},
                  {"method": "ui.screenshot", "params": {"path": "changes.png"}}]
 
 Pictures with a `path` land in `--out` (default target/automation). The app runs with a settings
 folder of its own (`--config`, default target/automation/config), so it never touches yours.
-The methods are listed in crates/gitcraft-ui/src/control.rs.
+The methods are listed in crates/mergecraft-ui/src/control.rs.
 """
 
 import argparse
@@ -34,8 +34,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-class GitCraft:
-    """One GitCraft window started with a control port, and a connection to it."""
+class MergeCraft:
+    """One MergeCraft window started with a control port, and a connection to it."""
 
     def __init__(self, binary, repo, config, out=None, env=None):
         self.token = secrets.token_hex(32)
@@ -43,12 +43,12 @@ class GitCraft:
         full = dict(os.environ)
         full.update(env or {})
         full.update({
-            "GITCRAFT_CONFIG_DIR": config,
-            "GITCRAFT_CONTROL_PORT": "0",
-            "GITCRAFT_CONTROL_TOKEN": self.token,
+            "MERGECRAFT_CONFIG_DIR": config,
+            "MERGECRAFT_CONTROL_PORT": "0",
+            "MERGECRAFT_CONTROL_TOKEN": self.token,
         })
         if out:
-            full["GITCRAFT_CONTROL_DIR"] = out
+            full["MERGECRAFT_CONTROL_DIR"] = out
         self.process = subprocess.Popen([binary, repo], env=full, stderr=subprocess.PIPE,
                                         text=True)
         port = None
@@ -58,7 +58,7 @@ class GitCraft:
                 port = int(found.group(1))
                 break
         if port is None:
-            raise RuntimeError("GitCraft didn't start its control server")
+            raise RuntimeError("MergeCraft didn't start its control server")
         self.socket = socket.create_connection(("127.0.0.1", port))
         self.stream = self.socket.makefile("rw", encoding="utf-8")
         self.next_id = 0
@@ -104,7 +104,7 @@ class GitCraft:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("binary", help="the gitcraft program")
+    parser.add_argument("binary", help="the mergecraft program")
     parser.add_argument("repo", help="the repository to open")
     parser.add_argument("steps", help="a JSON list of {method, params}")
     parser.add_argument("--out", default=os.path.join(ROOT, "target", "automation"))
@@ -112,7 +112,7 @@ def main():
     args = parser.parse_args()
     with open(args.steps, encoding="utf-8") as file:
         steps = json.load(file)
-    with GitCraft(args.binary, args.repo, args.config, out=args.out) as app:
+    with MergeCraft(args.binary, args.repo, args.config, out=args.out) as app:
         app.wait_loaded()
         for step in steps:
             try:

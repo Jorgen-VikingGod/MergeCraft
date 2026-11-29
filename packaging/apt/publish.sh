@@ -36,8 +36,8 @@ for arch in $ARCHES; do
 done
 
 apt-ftparchive \
-  -o "APT::FTPArchive::Release::Origin=GitCraft" \
-  -o "APT::FTPArchive::Release::Label=GitCraft" \
+  -o "APT::FTPArchive::Release::Origin=MergeCraft" \
+  -o "APT::FTPArchive::Release::Label=MergeCraft" \
   -o "APT::FTPArchive::Release::Suite=$SUITE" \
   -o "APT::FTPArchive::Release::Codename=$SUITE" \
   -o "APT::FTPArchive::Release::Architectures=$ARCHES" \
@@ -53,25 +53,25 @@ else
   gpg "${gpg_args[@]}" --clearsign -o "dists/$SUITE/InRelease" "dists/$SUITE/Release"
   gpg "${gpg_args[@]}" --armor --detach-sign -o "dists/$SUITE/Release.gpg" "dists/$SUITE/Release"
   # The public key people add to their system, in the binary form apt expects.
-  gpg --batch --yes --export "$APT_GPG_KEY_ID" > gitcraft.gpg
+  gpg --batch --yes --export "$APT_GPG_KEY_ID" > mergecraft.gpg
 fi
 
 # Tell visitors how to use it.
 cat > index.html <<'HTML'
 <!doctype html>
 <meta charset="utf-8">
-<title>GitCraft apt repository</title>
+<title>MergeCraft apt repository</title>
 <body style="font:16px/1.5 system-ui;max-width:46rem;margin:2rem auto;padding:0 1rem">
-<h1>GitCraft apt repository</h1>
+<h1>MergeCraft apt repository</h1>
 <p>For Debian, Ubuntu and relatives on 64-bit PCs. Run:</p>
 <pre>sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://jorgen-vikinggod.github.io/GitCraft/gitcraft.gpg \
-  | sudo tee /etc/apt/keyrings/gitcraft.gpg &gt;/dev/null
-echo "deb [signed-by=/etc/apt/keyrings/gitcraft.gpg] https://jorgen-vikinggod.github.io/GitCraft stable main" \
-  | sudo tee /etc/apt/sources.list.d/gitcraft.list
+curl -fsSL https://jorgen-vikinggod.github.io/MergeCraft/mergecraft.gpg \
+  | sudo tee /etc/apt/keyrings/mergecraft.gpg &gt;/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/mergecraft.gpg] https://jorgen-vikinggod.github.io/MergeCraft stable main" \
+  | sudo tee /etc/apt/sources.list.d/mergecraft.list
 sudo apt update
-sudo apt install git-craft</pre>
+sudo apt install merge-craft</pre>
 <p>Updates then come with the rest of your system.</p>
-<p><a href="https://github.com/Jorgen-VikingGod/GitCraft">Project page</a></p>
+<p><a href="https://github.com/Jorgen-VikingGod/MergeCraft">Project page</a></p>
 HTML
 touch .nojekyll

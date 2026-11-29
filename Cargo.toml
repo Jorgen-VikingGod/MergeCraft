@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gitcraft-core", "crates/gitcraft-ui"]
+members = ["crates/mergecraft-core", "crates/mergecraft-ui"]
 
 [workspace.package]
 version = "0.7.0"
