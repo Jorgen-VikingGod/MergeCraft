@@ -4399,3 +4399,71 @@ async fn holding_down_reads_only_the_commit_it_stops_on() {
     );
     assert_eq!(shown_path(&tab.commit_pane).as_deref(), Some("f1.txt"));
 }
+
+#[tokio::test]
+async fn a_tab_behind_another_reads_its_changes_when_shown() {
+    let first = fixture();
+    let second = fixture();
+    let mut app = opened(&first, false).await;
+    drive(&mut app, Message::OpenPath(second.repo.clone())).await;
+    assert_eq!(app.active, 1);
+    first.commit("new.txt", "new\n", "made while behind");
+    let changed = WatchEvent::Changed {
+        git: true,
+        index: true,
+        worktree: true,
+    };
+    let (_, spawns) = mergecraft_core::runner::count_spawns(drive(
+        &mut app,
+        Message::Watched(first.repo.clone(), changed),
+    ))
+    .await;
+    assert_eq!(spawns, 0, "nothing is read for a tab that isn't shown");
+    assert!(
+        !app.tabs[0]
+            .commits
+            .iter()
+            .any(|c| c.subject == "made while behind")
+    );
+
+    let seen = drive(&mut app, Message::Activate(0)).await;
+    let refreshes = seen
+        .iter()
+        .filter(|message| matches!(message, Message::RefreshDone(..)))
+        .count();
+    assert_eq!(refreshes, 1, "one refresh once it is shown");
+    let tab = app.current().unwrap();
+    assert_eq!(tab.commits[0].subject, "made while behind");
+    // The commit shown before is still there, and still shown.
+    assert_eq!(tab.selected.as_ref(), Some(&tab.commits[1].sha));
+    assert_eq!(tab.detail.as_ref().map(|d| &d.sha), tab.selected.as_ref());
+}
+
+#[tokio::test]
+async fn a_tab_whose_history_changed_behind_another_still_shows_a_commit() {
+    let first = fixture();
+    let second = fixture();
+    let mut app = opened(&first, false).await;
+    drive(&mut app, Message::OpenPath(second.repo.clone())).await;
+    drive(&mut app, Message::Activate(0)).await;
+    // Rewritten: the commit shown is gone from the history, which is read while the tab is
+    // behind another.
+    first.git(&["tag", "-d", "v1.0"]);
+    first.git(&["commit", "-q", "--amend", "-m", "merge side, reworded"]);
+    let pending = app.update(Message::Refresh);
+    drive(&mut app, Message::Activate(1)).await;
+    finish(&mut app, vec![pending]).await;
+    let tab = &app.tabs[0];
+    assert_eq!(tab.commits[0].subject, "merge side, reworded");
+    assert_eq!(
+        tab.selected.as_ref(),
+        Some(&tab.commits[0].sha),
+        "a commit is picked"
+    );
+    assert!(tab.detail.is_none(), "and read only once the tab is shown");
+
+    drive(&mut app, Message::Activate(0)).await;
+    let tab = app.current().unwrap();
+    assert_eq!(tab.detail.as_ref().map(|d| &d.sha), tab.selected.as_ref());
+    assert!(tab.commit_pane.diff.is_some());
+}

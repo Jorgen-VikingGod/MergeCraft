@@ -107,14 +107,16 @@ impl Options<'static> {
 /// once mostly compete for the same disk and virus scanner. `MERGECRAFT_GIT_JOBS` overrides it.
 const MAX_JOBS: usize = if cfg!(windows) { 6 } else { 16 };
 
-static JOBS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
-    let jobs = std::env::var("MERGECRAFT_GIT_JOBS")
+static JOB_COUNT: LazyLock<usize> = LazyLock::new(|| {
+    std::env::var("MERGECRAFT_GIT_JOBS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|jobs| *jobs > 0)
-        .unwrap_or(MAX_JOBS);
-    tokio::sync::Semaphore::new(jobs)
+        .unwrap_or(MAX_JOBS)
 });
+
+static JOBS: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(*JOB_COUNT));
 
 static EDITOR_EXE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -357,6 +359,18 @@ static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 tokio::task_local! {
     static SPAWNS: Arc<AtomicU64>;
+    static BACKGROUND: ();
+}
+
+/// Git calls made for work nobody is waiting on (a background fetch, a tab not in front) take
+/// at most this share of the [`MAX_JOBS`] slots, so they never hold up a click.
+static BACKGROUND_JOBS: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new((*JOB_COUNT / 3).max(1)));
+
+/// Runs `future` as background work: its quick git calls first wait for one of the few
+/// background slots, leaving the others to what the user is waiting for.
+pub async fn in_background<F: Future>(future: F) -> F::Output {
+    BACKGROUND.scope((), future).await
 }
 
 /// Runs `future` and counts the git processes it starts, including those of futures it joins.
@@ -428,7 +442,13 @@ pub async fn run_unchecked(
     options: Options<'_>,
 ) -> Result<GitResult, GitError> {
     // Long operations report progress; they and other slow calls don't queue.
-    let _permit = if options.progress.is_none() && !options.slow {
+    let quick = options.progress.is_none() && !options.slow;
+    let _background = if quick && BACKGROUND.try_with(|()| ()).is_ok() {
+        BACKGROUND_JOBS.acquire().await.ok()
+    } else {
+        None
+    };
+    let _permit = if quick {
         JOBS.acquire().await.ok()
     } else {
         None

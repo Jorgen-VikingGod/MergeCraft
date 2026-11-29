@@ -403,6 +403,8 @@ pub struct RepoTab {
     pub show_stashes: bool,
     /// The refresh running in the background, and the one waiting for it.
     pub refreshes: logic::Refreshes,
+    /// What changed on disk while the tab wasn't in front: read when it is shown again.
+    pub stale: Option<Scope>,
     /// The history load started last; a load that finishes after a newer one started is
     /// dropped.
     pub log_generation: u64,
@@ -478,6 +480,7 @@ impl RepoTab {
             co_authors: String::new(),
             picked_commits: Vec::new(),
             refreshes: logic::Refreshes::default(),
+            stale: None,
             log_generation: 0,
             log_basis: None,
         }
@@ -1629,9 +1632,23 @@ impl App {
                 }
                 self.active = index;
                 // The graph shows as much as it can again in the tab now in front.
-                self.tabs[index].graph_width = None;
+                let tab = &mut self.tabs[index];
+                tab.graph_width = None;
+                let path = tab.path.clone();
+                let stale = tab.stale.take();
+                // Picked while the tab was behind, or overtaken by a switch: read it now.
+                let unread = tab.selected.is_some()
+                    && tab.detail.as_ref().map(|detail| &detail.sha) != tab.selected.as_ref()
+                    && tab.detail_running.is_none();
                 self.save_settings();
-                Task::none()
+                // What is known is shown at once; what changed meanwhile is read behind it.
+                let refresh = stale.map_or_else(Task::none, |scope| self.refresh(&path, scope));
+                let detail = if unread {
+                    self.load_selected(&path)
+                } else {
+                    Task::none()
+                };
+                Task::batch([refresh, detail])
             }
             Message::Close(index) => {
                 if index < self.tabs.len() {
@@ -3128,7 +3145,12 @@ impl App {
                     let path = tab.path.clone();
                     tasks.push(Task::perform(
                         async move {
-                            let result = answer(ops::fetch_background(&path, true).await);
+                            let result = answer(
+                                mergecraft_core::runner::in_background(ops::fetch_background(
+                                    &path, true,
+                                ))
+                                .await,
+                            );
                             (path, result)
                         },
                         |(path, result)| Message::AutoFetched(path, result),
@@ -3363,6 +3385,13 @@ impl App {
             Message::Watched(path, WatchEvent::Changed { git, .. }) => {
                 // Staging or editing files changes only the status; refs, HEAD or config more.
                 let scope = if git { Scope::Full } else { Scope::Status };
+                // A tab behind another reads nothing until it is shown again.
+                if self.current().is_some_and(|tab| tab.path != path) {
+                    if let Some(tab) = self.tab_mut(&path) {
+                        tab.stale = tab.stale.max(Some(scope));
+                    }
+                    return Task::none();
+                }
                 self.refresh(&path, scope)
             }
             Message::Watched(path, WatchEvent::Error(error)) => {
@@ -3656,10 +3685,17 @@ impl App {
                 .find(|commit| Some(&commit.sha) == head.as_ref())
                 .or(tab.commits.first())
                 .map(|commit| commit.sha.clone());
-            tab.selected = None;
+            // A tab behind another picks its commit too, and reads it once it is shown.
+            tab.selected = first;
+            tab.selected_ref = None;
+            tab.files_focused = false;
             tab.detail = None;
-            if let Some(first) = first.filter(|_| is_current) {
-                return Task::batch([stats, self.select(first)]);
+            tab.detail_error = None;
+            if let Some(running) = tab.detail_running.take() {
+                running.abort();
+            }
+            if tab.selected.is_some() && is_current {
+                return Task::batch([stats, self.load_selected(path)]);
             }
         }
         stats
@@ -3769,7 +3805,10 @@ impl App {
         let path = path.to_owned();
         Task::perform(
             async move {
-                let result = answer(queries::commit_stats(&path, &missing).await);
+                let result = answer(
+                    mergecraft_core::runner::in_background(queries::commit_stats(&path, &missing))
+                        .await,
+                );
                 (path, result)
             },
             |(path, result)| Message::StatsLoaded(path, result),
