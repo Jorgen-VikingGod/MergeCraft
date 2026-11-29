@@ -1,4 +1,4 @@
-<h1 align="center">GitCraft</h1>
+<h1 align="center">MergeCraft</h1>
 
 <p align="center">
 An open-source graphical Git client for Linux, macOS and Windows.<br>
@@ -6,8 +6,8 @@ One native program written in Rust, driving the <code>git</code> you already hav
 </p>
 
 <p align="center">
-<a href="https://github.com/Jorgen-VikingGod/GitCraft/actions/workflows/rust.yml"><img src="https://github.com/Jorgen-VikingGod/GitCraft/actions/workflows/rust.yml/badge.svg" alt="Tests"></a>
-<a href="https://github.com/Jorgen-VikingGod/GitCraft/releases/latest"><img src="https://img.shields.io/github/v/release/Jorgen-VikingGod/GitCraft?color=2f6db5" alt="Latest release"></a>
+<a href="https://github.com/Jorgen-VikingGod/MergeCraft/actions/workflows/rust.yml"><img src="https://github.com/Jorgen-VikingGod/MergeCraft/actions/workflows/rust.yml/badge.svg" alt="Tests"></a>
+<a href="https://github.com/Jorgen-VikingGod/MergeCraft/releases/latest"><img src="https://img.shields.io/github/v/release/Jorgen-VikingGod/MergeCraft?color=2f6db5" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows-2f6db5" alt="Linux, macOS, Windows">
 <img src="https://img.shields.io/badge/rust-1.99-555?logo=rust" alt="Rust 1.99">
 <img src="https://img.shields.io/badge/git-2.35%2B-f05032?logo=git&amp;logoColor=white" alt="git 2.35 or newer">
@@ -26,7 +26,7 @@ One native program written in Rust, driving the <code>git</code> you already hav
 </p>
 
 <p align="center">
-<img src="docs/screenshots/history-dark.png" alt="GitCraft in dark mode: the commit graph with the sidebar of branches, remotes and tags, a commit's details and its diff">
+<img src="docs/screenshots/history-dark.png" alt="MergeCraft in dark mode: the commit graph with the sidebar of branches, remotes and tags, a commit's details and its diff">
 </p>
 
 <table align="center">
@@ -43,7 +43,7 @@ One native program written in Rust, driving the <code>git</code> you already hav
 </table>
 
 <p align="center">
-GitCraft is one of the Craft apps: it is built on <a href="https://github.com/storytold/craft-libs">craft-libs</a>,
+MergeCraft is one of the Craft apps: it is built on <a href="https://github.com/storytold/craft-libs">craft-libs</a>,
 the shared libraries of the ArtCraft community, so its window, menus and keys work like those of the other
 Craft apps.
 </p>
@@ -107,7 +107,7 @@ Craft apps.
 - **Sidebar** with folder trees, ahead/behind counts, checkout by double-click, create, rename, delete,
   upstream tracking.
 - **Fetch, pull and push** with live progress: merge, rebase or fast-forward pulls, force with lease. When
-  a push or pull fails, GitCraft offers the way out (set the upstream, add a remote, push with lease).
+  a push or pull fails, MergeCraft offers the way out (set the upstream, add a remote, push with lease).
 - **Background fetch** every few minutes (Settings › Repository; off by default), quiet and never
   prompting.
 - **Remotes**: add, edit (with a separate push URL), remove, prune; delete tags on one chosen remote;
@@ -145,7 +145,7 @@ Craft apps.
 <details>
 <summary><b>Repositories, worktrees, submodules and LFS</b></summary>
 
-- **Tabs** for several repositories, recent repositories, and `gitcraft://clone?url=` links.
+- **Tabs** for several repositories, recent repositories, and `mergecraft://clone?url=` links.
 - **Clone** with options: one branch, only the newest commits or those since a date, without submodules,
   blobless, or only some folders (sparse). **Init** with a first branch name, a `.gitignore` for a
   language, a README and a first commit.
@@ -167,8 +167,8 @@ Craft apps.
 - **Settings** with a page per topic: appearance, diffs, external tools, repository and git.
 - **Git's own settings** (*Settings › Git*), everywhere or for one repository: name and email, commit and
   tag signing (GPG, SSH or X.509, key, allowed signers), line endings, first branch name, rerere, hooks
-  folder, and which git program GitCraft runs.
-- **External diff and merge tools**: GitCraft finds the ones git can start (KDiff3, Beyond Compare, Meld,
+  folder, and which git program MergeCraft runs.
+- **External diff and merge tools**: MergeCraft finds the ones git can start (KDiff3, Beyond Compare, Meld,
   P4Merge, WinMerge, VS Code… and any set up as `difftool.<name>.cmd`) and opens a file's change or a
   conflict in them from its menu.
 - **Light and dark** theme that follows the system, zoom, keyboard shortcuts, and a menu bar with the
@@ -185,7 +185,7 @@ Craft apps.
 ## Download
 
 Installers for every platform are attached to each
-[release](https://github.com/Jorgen-VikingGod/GitCraft/releases/latest):
+[release](https://github.com/Jorgen-VikingGod/MergeCraft/releases/latest):
 
 | Platform | Download |
 | --- | --- |
@@ -197,35 +197,35 @@ On Debian and Ubuntu (64-bit) you can install from the apt repository, which als
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://jorgen-vikinggod.github.io/GitCraft/gitcraft.gpg | sudo tee /etc/apt/keyrings/gitcraft.gpg >/dev/null
-echo "deb [signed-by=/etc/apt/keyrings/gitcraft.gpg] https://jorgen-vikinggod.github.io/GitCraft stable main" | sudo tee /etc/apt/sources.list.d/gitcraft.list
-sudo apt update && sudo apt install git-craft
+curl -fsSL https://jorgen-vikinggod.github.io/MergeCraft/mergecraft.gpg | sudo tee /etc/apt/keyrings/mergecraft.gpg >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/mergecraft.gpg] https://jorgen-vikinggod.github.io/MergeCraft stable main" | sudo tee /etc/apt/sources.list.d/mergecraft.list
+sudo apt update && sudo apt install merge-craft
 ```
 
-The package is called `git-craft`; the program it installs is started as `gitcraft`. The installers aren't
+The package is called `merge-craft`; the program it installs is started as `mergecraft`. The installers aren't
 code-signed yet (apart from the ad-hoc signature Apple silicon requires), so macOS and Windows may ask you
 to confirm the first start.
 
 ## Getting started
 
-GitCraft needs **git 2.35 or newer**. It finds git on `PATH`, including the `PATH` of your login shell when
+MergeCraft needs **git 2.35 or newer**. It finds git on `PATH`, including the `PATH` of your login shell when
 it is started from a desktop launcher; *Settings › Git* can point it at another git program.
 
 ```bash
-gitcraft                 # start GitCraft
-gitcraft path/to/repo    # start GitCraft and open a repository
+mergecraft                 # start MergeCraft
+mergecraft path/to/repo    # start MergeCraft and open a repository
 ```
 
 A second start hands its repository to the window that is already open, and exits.
 
 **Signing in to remotes** uses your normal git setup: credential helpers (Git Credential Manager, the macOS
-keychain, libsecret…) and the SSH agent. GitCraft never asks for passwords itself.
+keychain, libsecret…) and the SSH agent. MergeCraft never asks for passwords itself.
 
 **Settings** and open tabs (`config.toml`), recent repositories (`repos.json`) and the window's size and
-place (`window.json`) are kept in the user config folder: `~/.config/gitcraft` on Linux,
-`~/Library/Application Support/gitcraft` on macOS and `%LOCALAPPDATA%\gitcraft` on Windows. Set
-`GITCRAFT_CONFIG_DIR` to use another folder. *Help › Show data folder* opens it, and *Help › About
-GitCraft* shows the version and the git in use.
+place (`window.json`) are kept in the user config folder: `~/.config/mergecraft` on Linux,
+`~/Library/Application Support/mergecraft` on macOS and `%LOCALAPPDATA%\mergecraft` on Windows. Set
+`MERGECRAFT_CONFIG_DIR` to use another folder. *Help › Show data folder* opens it, and *Help › About
+MergeCraft* shows the version and the git in use.
 
 ## Guide
 
@@ -253,7 +253,7 @@ top of the chosen one (`git rebase <target>`).
 Both dialogs have **Stash and reapply local changes** (`--autostash`): uncommitted changes are stashed before
 the operation and restored afterwards, so you can pull or rebase without committing first. Without it, a
 rebase refuses to start while tracked files have uncommitted changes (a merge pull only when they are in
-the way). If the restored changes conflict, they stay in the stash list. GitCraft remembers the strategy
+the way). If the restored changes conflict, they stay in the stash list. MergeCraft remembers the strategy
 and the autostash choice for the next time. Conflicts during a pull or rebase are shown in the operation
 banner with Continue / Skip / Abort and can be resolved in the built-in conflict resolver.
 
@@ -291,9 +291,9 @@ In the interactive rebase editor, ↑ ↓ moves the highlight, Alt + ↑ ↓ mov
 <details>
 <summary><b>The title bar</b></summary>
 
-GitCraft draws its own title bar on most desktops. *View › Use system title bar* gives the frame to the
-system after a restart, as do the environment variables `GITCRAFT_TITLEBAR=system` and the older
-`GITCRAFT_SYSTEM_FRAME=1`; `GITCRAFT_TITLEBAR=app` asks for GitCraft's own.
+MergeCraft draws its own title bar on most desktops. *View › Use system title bar* gives the frame to the
+system after a restart, as do the environment variables `MERGECRAFT_TITLEBAR=system` and the older
+`MERGECRAFT_SYSTEM_FRAME=1`; `MERGECRAFT_TITLEBAR=app` asks for MergeCraft's own.
 
 </details>
 
@@ -304,8 +304,8 @@ clippy), and rustup installs it on first use. The tests also need git 2.35 or ne
 when git-lfs is installed and are skipped otherwise.
 
 ```bash
-cargo run -p gitcraft-ui -- path/to/repo              # debug build
-cargo run --release -p gitcraft-ui -- path/to/repo    # release build (target/release/gitcraft)
+cargo run -p mergecraft-ui -- path/to/repo              # debug build
+cargo run --release -p mergecraft-ui -- path/to/repo    # release build (target/release/mergecraft)
 cargo test --workspace                                # real git in throwaway repositories, no mocks
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -317,29 +317,29 @@ are built.
 
 The screenshots above are of Aurora, a made-up repository that
 [`docs/screenshots/make-demo-repo.py`](docs/screenshots/make-demo-repo.py) builds: about 160 commits by
-invented authors, with merges, release tags, open branches and a remote. GitCraft saves a picture of its
-window when started with `GITCRAFT_SHOT=<file.png>` (and `GITCRAFT_SHOT_OPEN=` for a dialog, see
+invented authors, with merges, release tags, open branches and a remote. MergeCraft saves a picture of its
+window when started with `MERGECRAFT_SHOT=<file.png>` (and `MERGECRAFT_SHOT_OPEN=` for a dialog, see
 AGENTS.md); [`docs/screenshots/take-screenshots.py`](docs/screenshots/take-screenshots.py) takes all of
 the pictures above that way.
 
-GitCraft can be driven from scripts and tests: started with `GITCRAFT_CONTROL_PORT=0` (and
-`GITCRAFT_CONTROL_TOKEN`), it runs craft-automation's control server on `127.0.0.1`, which clicks, types,
+MergeCraft can be driven from scripts and tests: started with `MERGECRAFT_CONTROL_PORT=0` (and
+`MERGECRAFT_CONTROL_TOKEN`), it runs craft-automation's control server on `127.0.0.1`, which clicks, types,
 opens dialogs, chooses menu entries, reads what the window shows and saves pictures of it.
 [`docs/automation/control.py`](docs/automation/control.py) is a small client; the methods are listed in
-[`crates/gitcraft-ui/src/control.rs`](crates/gitcraft-ui/src/control.rs).
+[`crates/mergecraft-ui/src/control.rs`](crates/mergecraft-ui/src/control.rs).
 
 <details>
 <summary><b>Built on craft-libs</b></summary>
 
-GitCraft shares its foundations with the other Craft apps of the ArtCraft community through
+MergeCraft shares its foundations with the other Craft apps of the ArtCraft community through
 [craft-libs](https://github.com/storytold/craft-libs), so that they look and behave alike and fixes reach
 all of them:
 
-| Library | What GitCraft uses it for |
+| Library | What MergeCraft uses it for |
 | --- | --- |
 | `craft-ui` | The interface runtime on the window: keyboard focus, Escape, F10, quitting, the interface scale and the Craft apps' interface face |
 | `craft-menu` | The menu bar, with its keys, submenus, ticks and dots |
-| `craft-theme` | Light or dark, and GitCraft's blue as the accent of the shared components |
+| `craft-theme` | Light or dark, and MergeCraft's blue as the accent of the shared components |
 | `craft-window` | Who draws the title bar on each desktop, the window buttons in the desktop's order, and `window.json` |
 | `craft-automation` | The control server for scripts and tests |
 | `craft-dialogs` | File and folder dialogs that never block the window |
@@ -349,7 +349,7 @@ all of them:
 | `craft-i18n` | The interface languages |
 | `craft-platform` | The desktop's light or dark setting |
 
-The libraries are built on storytold's fork of egui, which GitCraft takes too (`[patch.crates-io]` in the
+The libraries are built on storytold's fork of egui, which MergeCraft takes too (`[patch.crates-io]` in the
 root `Cargo.toml`).
 
 </details>
@@ -358,24 +358,24 @@ root `Cargo.toml`).
 <summary><b>Architecture</b></summary>
 
 ```
-gitcraft-ui (egui, craft-ui) ──function calls──►  gitcraft-core  ──►  git CLI (async subprocess, no shell)
+mergecraft-ui (egui, craft-ui) ──function calls──►  mergecraft-core  ──►  git CLI (async subprocess, no shell)
 ```
 
 | Path | Purpose |
 | --- | --- |
-| `crates/gitcraft-core/src/runner.rs` | Runs `git` without a shell or terminal; non-interactive editor; per-repo lock |
-| `crates/gitcraft-core/src/parsers.rs` | Parsers for log, status v2, refs, diffs, blame, conflict markers; partial patch builder |
-| `crates/gitcraft-core/src/graph.rs` | Lane layout for the commit graph |
-| `crates/gitcraft-core/src/queries.rs` / `ops.rs` | Read-only queries / mutating operations |
-| `crates/gitcraft-core/src/editor.rs` | `GIT_EDITOR` / `GIT_SEQUENCE_EDITOR` mode of the program, used for interactive rebase |
-| `crates/gitcraft-core/src/watcher.rs` | File-system change notifications |
-| `crates/gitcraft-ui/src/app.rs` | Application state, messages and the update loop |
-| `crates/gitcraft-ui/src/command.rs` / `actions.rs` | Git operations as data / dialogs and context menus |
-| `crates/gitcraft-ui/src/views/` | Everything drawn on screen: history, changes, diff, sidebar, dialogs |
+| `crates/mergecraft-core/src/runner.rs` | Runs `git` without a shell or terminal; non-interactive editor; per-repo lock |
+| `crates/mergecraft-core/src/parsers.rs` | Parsers for log, status v2, refs, diffs, blame, conflict markers; partial patch builder |
+| `crates/mergecraft-core/src/graph.rs` | Lane layout for the commit graph |
+| `crates/mergecraft-core/src/queries.rs` / `ops.rs` | Read-only queries / mutating operations |
+| `crates/mergecraft-core/src/editor.rs` | `GIT_EDITOR` / `GIT_SEQUENCE_EDITOR` mode of the program, used for interactive rebase |
+| `crates/mergecraft-core/src/watcher.rs` | File-system change notifications |
+| `crates/mergecraft-ui/src/app.rs` | Application state, messages and the update loop |
+| `crates/mergecraft-ui/src/command.rs` / `actions.rs` | Git operations as data / dialogs and context menus |
+| `crates/mergecraft-ui/src/views/` | Everything drawn on screen: history, changes, diff, sidebar, dialogs |
 
-GitCraft never uses libgit2 or gitoxide: it runs git and reads its machine-readable output. Line staging
+MergeCraft never uses libgit2 or gitoxide: it runs git and reads its machine-readable output. Line staging
 rebuilds a patch with only the selected lines from the parsed diff and applies it with
-`git apply --cached [--reverse] --recount`. During a rebase, git starts GitCraft itself as its editor.
+`git apply --cached [--reverse] --recount`. During a rebase, git starts MergeCraft itself as its editor.
 
 </details>
 
@@ -387,7 +387,7 @@ builds the release binary. Each one must be built on its own OS:
 
 ```bash
 cargo install cargo-packager --locked --version 0.11.8
-cd crates/gitcraft-ui
+cd crates/mergecraft-ui
 cargo packager --release --formats deb,appimage     # output goes to target/packages/
 ```
 
@@ -406,33 +406,33 @@ is updated after each release; [docs/distribution.md](docs/distribution.md) expl
 <details>
 <summary><b>Security</b></summary>
 
-GitCraft talks to git directly and has no web server or API. It opens a single port on `127.0.0.1`, so that
+MergeCraft talks to git directly and has no web server or API. It opens a single port on `127.0.0.1`, so that
 a second start can pass a repository path to the running window; that port accepts nothing else. The
-control server for scripts and tests is off unless `GITCRAFT_CONTROL_PORT` is set; it listens on
+control server for scripts and tests is off unless `MERGECRAFT_CONTROL_PORT` is set; it listens on
 `127.0.0.1` only, every connection must give its token first, and the pictures it saves go into one
-folder (`GITCRAFT_CONTROL_DIR`). Git runs
+folder (`MERGECRAFT_CONTROL_DIR`). Git runs
 without a shell, never prompts, and paths and names that git would read as options are refused. Passwords
-in remote URLs are masked in what GitCraft shows.
+in remote URLs are masked in what MergeCraft shows.
 
 </details>
 
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome in the
-[issues](https://github.com/Jorgen-VikingGod/GitCraft/issues) and
-[pull requests](https://github.com/Jorgen-VikingGod/GitCraft/pulls).
+[issues](https://github.com/Jorgen-VikingGod/MergeCraft/issues) and
+[pull requests](https://github.com/Jorgen-VikingGod/MergeCraft/pulls).
 
 - **Branches**: work on a branch named `feature/…`, `fix/…` or `docs/…`, and open a pull request into
   `main`.
 - **Commits**: the subject says what changed, in a plain sentence (*Add git worktree support*); the body
   says why. Write `Closes #N` when it fixes an issue.
-- **Tests**: every git operation gets a test against real git in `crates/gitcraft-core/tests/ops.rs`, and
-  every user-facing flow one in `crates/gitcraft-ui/tests/flows.rs`. Run the format check, clippy and the
+- **Tests**: every git operation gets a test against real git in `crates/mergecraft-core/tests/ops.rs`, and
+  every user-facing flow one in `crates/mergecraft-ui/tests/flows.rs`. Run the format check, clippy and the
   tests before opening the pull request.
 - **Translations**: interface text is written in English and goes through `tr()`; every new string needs a
-  line with all four languages in `crates/gitcraft-ui/src/i18n/translations.tsv` (a test checks this).
+  line with all four languages in `crates/mergecraft-ui/src/i18n/translations.tsv` (a test checks this).
   Improvements to the German, French and Spanish texts are just as welcome.
-- **Originality**: GitCraft is an independent project. Please don't copy code, names, wording or artwork
+- **Originality**: MergeCraft is an independent project. Please don't copy code, names, wording or artwork
   from other Git clients.
 
 [AGENTS.md](AGENTS.md) describes the code's conventions in detail.

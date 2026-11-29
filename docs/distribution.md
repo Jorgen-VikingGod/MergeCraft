@@ -1,4 +1,4 @@
-# Getting GitCraft to Linux users
+# Getting MergeCraft to Linux users
 
 Besides the `.deb` and `.AppImage` on each GitHub release, the project publishes its own apt
 repository on GitHub Pages.
@@ -14,7 +14,7 @@ One-time setup:
 
 1. Make a signing key that never expires, without a passphrase or with one you store as a secret:
 
-       gpg --quick-generate-key "GitCraft apt <you@example.com>" rsa4096 sign never
+       gpg --quick-generate-key "MergeCraft apt <you@example.com>" rsa4096 sign never
 
 2. Add two repository secrets (Settings > Secrets and variables > Actions):
    - `APT_GPG_PRIVATE_KEY`: the output of `gpg --armor --export-secret-keys <key id>`
@@ -29,4 +29,4 @@ Keep the private key safe: if it is lost or replaced, everyone has to add the ne
 
 To try the script on your own machine without signing:
 
-    APT_SKIP_SIGNING=1 packaging/apt/publish.sh /tmp/apt-test path/to/gitcraft_0.3.0_amd64.deb
+    APT_SKIP_SIGNING=1 packaging/apt/publish.sh /tmp/apt-test path/to/mergecraft_0.3.0_amd64.deb

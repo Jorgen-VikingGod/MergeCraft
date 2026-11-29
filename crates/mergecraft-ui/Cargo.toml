@@ -1,0 +1,85 @@
+[package]
+name = "mergecraft-ui"
+description = "MergeCraft, an open-source, cross-platform graphical Git client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mergecraft"
+path = "src/main.rs"
+
+[dependencies]
+# Shared Craft libraries (MIT OR Apache-2.0), pinned to the same commit of https://github.com/storytold/craft-libs 
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["ui"] }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["egui"] }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["appearance"] }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["ui"] }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["ui"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+mergecraft-core = { path = "../mergecraft-core" }
+eframe = { version = "=0.37.0", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "links",
+    "system_fonts",
+    "wayland",
+    "x11",
+] }
+# `experimental`: the widget theme hook, for field borders and selected rows (theme.rs).
+egui = { version = "=0.37.0", features = ["experimental"] }
+egui_extras = { version = "=0.37.0", default-features = false, features = ["svg"] }
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+opener = { version = "0.8", features = ["reveal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+
+# Windows draws with wgpu (Direct3D 12) by default: OpenGL drivers there are often slow. See `lib.rs`.
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "=0.37.0", default-features = false, features = ["wgpu"] }
+
+[dev-dependencies]
+dunce = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true
+
+# Installers are made with cargo-packager. The release workflow on GitHub runs this.
+[package.metadata.packager]
+product-name = "MergeCraft"
+identifier = "io.github.mergecraft.desktop"
+category = "DeveloperTool"
+description = "Open-source, cross-platform Git GUI"
+homepage = "https://github.com/Jorgen-VikingGod/MergeCraft"
+authors = ["Jürgen Könnemann"]
+publisher = "Jürgen Könnemann"
+copyright = "Copyright © 2026 Jürgen Könnemann"
+icons = ["assets/icon.ico", "assets/icon-512@2x.png", "assets/icon-512.png", "assets/icon-256.png", "assets/icon-128.png", "assets/icon-32.png"]
+out-dir = "../../target/packages"
+before-packaging-command = "cargo build --release --locked -p mergecraft-ui"
+binaries = [{ path = "mergecraft", main = true }]
+
+[package.metadata.packager.deb]
+depends = ["git", "libxkbcommon0", "libwayland-client0", "libgl1"]
+
+# Unsigned builds still need an ad-hoc signature: Apple Silicon refuses to run anything else.
+[package.metadata.packager.macos]
+signing-identity = "-"
