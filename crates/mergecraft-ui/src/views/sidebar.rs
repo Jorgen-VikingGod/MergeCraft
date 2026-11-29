@@ -10,7 +10,7 @@ use crate::actions::{Action, MenuRequest, RefTarget};
 use crate::app::{Message, RepoTab, View};
 use crate::command::Command;
 use crate::i18n::tr;
-use crate::logic::{build_tree, short_sha};
+use crate::logic::short_sha;
 
 const INDENT: f32 = 14.0;
 const BASE_INDENT: f32 = 8.0;
@@ -542,7 +542,7 @@ fn branches(
         none(ui, cx, "No branches");
     }
     let names: Vec<&str> = branches.iter().map(|branch| branch.name.as_str()).collect();
-    for entry in build_tree("b", &names, collapsed) {
+    for entry in tab.ref_tree("b", &names, &cx.app.collapsed).iter() {
         if skipped(ui) {
             continue;
         }
@@ -570,7 +570,7 @@ fn branches(
             badges.push((format!("↓{}", branch.behind), c.text_muted));
         }
         let item = Item {
-            label: entry.label,
+            label: entry.label.clone(),
             depth: entry.depth,
             symbol: if branch.current { "check" } else { "branch" },
             selected: marks(&format!("b:{}", branch.name), &branch.sha).0,
@@ -643,7 +643,7 @@ fn remotes(
             .iter()
             .map(|branch| branch.branch.as_str())
             .collect();
-        for entry in build_tree(&key, &names, collapsed) {
+        for entry in tab.ref_tree(&key, &names, &cx.app.collapsed).iter() {
             if skipped(ui) {
                 continue;
             }
@@ -661,7 +661,7 @@ fn remotes(
             };
             let branch = branches[index];
             let item = Item {
-                label: entry.label,
+                label: entry.label.clone(),
                 depth: entry.depth + 1,
                 symbol: "branch",
                 selected: marks(&format!("r:{}", branch.name), &branch.sha).0,

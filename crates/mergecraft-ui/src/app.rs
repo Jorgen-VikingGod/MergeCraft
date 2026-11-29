@@ -405,6 +405,10 @@ pub struct RepoTab {
     pub refreshes: logic::Refreshes,
     /// What changed on disk while the tab wasn't in front: read when it is shown again.
     pub stale: Option<Scope>,
+    /// `change_count()` for the current status, once counted.
+    pub change_count: Cell<Option<usize>>,
+    /// `ref_tree()`'s rows per list, with the key they were made for.
+    pub ref_trees: RefCell<std::collections::HashMap<String, (u64, RefTree)>>,
     /// The history load started last; a load that finishes after a newer one started is
     /// dropped.
     pub log_generation: u64,
@@ -412,6 +416,9 @@ pub struct RepoTab {
     /// refresh that finds both the same leaves the history as it is.
     pub log_basis: Option<(u64, LogQuery)>,
 }
+
+/// The rows of one ref list in the sidebar, shared between frames.
+pub type RefTree = Arc<Vec<logic::TreeRow>>;
 
 /// How many commits and commit diffs each tab keeps once read.
 const DETAIL_CACHE: usize = 256;
@@ -481,6 +488,8 @@ impl RepoTab {
             picked_commits: Vec::new(),
             refreshes: logic::Refreshes::default(),
             stale: None,
+            change_count: Cell::new(None),
+            ref_trees: RefCell::default(),
             log_generation: 0,
             log_basis: None,
         }
@@ -508,13 +517,45 @@ impl RepoTab {
     }
 
     /// Distinct files with any change.
+    /// Files with changes of any kind, each once. Asked for several times a frame, so it is
+    /// counted once per status.
     pub fn change_count(&self) -> usize {
         let Some(status) = &self.status else { return 0 };
+        if let Some(count) = self.change_count.get() {
+            return count;
+        }
         let mut paths: HashSet<&str> = HashSet::new();
         paths.extend(status.staged.iter().map(|file| file.path.as_str()));
         paths.extend(status.unstaged.iter().map(|file| file.path.as_str()));
         paths.extend(status.conflicts.iter().map(|file| file.path.as_str()));
+        self.change_count.set(Some(paths.len()));
         paths.len()
+    }
+
+    /// The folder rows of a ref list in the sidebar, made again only when the names or the
+    /// folders collapsed change: with thousands of branches, building them is felt per frame.
+    pub fn ref_tree(&self, prefix: &str, names: &[&str], collapsed: &HashSet<String>) -> RefTree {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        names.hash(&mut hasher);
+        let mut folded: Vec<&String> = collapsed
+            .iter()
+            .filter(|key| key.starts_with(prefix))
+            .collect();
+        folded.sort();
+        folded.hash(&mut hasher);
+        let key = hasher.finish();
+        let mut trees = self.ref_trees.borrow_mut();
+        if let Some((known, rows)) = trees.get(prefix)
+            && *known == key
+        {
+            return rows.clone();
+        }
+        let rows = Arc::new(logic::build_tree(prefix, names, |key| {
+            collapsed.contains(key)
+        }));
+        trees.insert(prefix.to_owned(), (key, rows.clone()));
+        rows
     }
 
     pub fn current_branch(&self) -> Option<&str> {
@@ -3166,7 +3207,17 @@ impl App {
                 tab.last_fetch = Instant::now();
                 // A failed background fetch (offline, say) waits for the next round quietly.
                 if result == Ok(true) {
-                    return self.refresh(&path, Scope::Full);
+                    let refresh = self.refresh(&path, Scope::Full);
+                    let graph = Task::perform(
+                        async move {
+                            let _ = mergecraft_core::runner::in_background(
+                                ops::refresh_commit_graph(&path),
+                            )
+                            .await;
+                        },
+                        |()| Message::Tick,
+                    );
+                    return Task::batch([refresh, graph]);
                 }
                 Task::none()
             }
@@ -3604,6 +3655,7 @@ impl App {
                     .map(|head| format!("refs/heads/{head}"))
                     .filter(|full| tab.ref_view.hidden.contains(full));
                 tab.status = Some(status);
+                tab.change_count.set(None);
                 ensure_focus(tab);
                 // This tab's, which needn't be the one in front.
                 let unhide = match unhide {
@@ -5931,6 +5983,21 @@ mod tests {
             ..Status::default()
         });
         tab
+    }
+
+    #[test]
+    fn the_sidebar_tree_is_made_again_only_when_it_changed() {
+        let tab = tab_with(&["a"], &["a", "b"]);
+        assert_eq!(tab.change_count(), 2);
+        let names = ["feature/one", "feature/two", "main"];
+        let mut collapsed = HashSet::new();
+        let first = tab.ref_tree("b", &names, &collapsed);
+        assert!(Arc::ptr_eq(&first, &tab.ref_tree("b", &names, &collapsed)));
+        assert_eq!(first.len(), 4, "a folder and three branches");
+        collapsed.insert("b/feature".to_owned());
+        let folded = tab.ref_tree("b", &names, &collapsed);
+        assert_eq!(folded.len(), 2, "the folder and main");
+        assert_eq!(tab.ref_tree("b", &names[..2], &collapsed).len(), 1);
     }
 
     #[test]

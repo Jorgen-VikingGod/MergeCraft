@@ -626,6 +626,19 @@ async fn an_untracked_file_is_read_from_disk() {
 }
 
 #[tokio::test]
+async fn the_commit_graph_takes_in_new_commits() {
+    let f = Fixture::with_history();
+    let info = f.path.join(".git/objects/info");
+    ops::refresh_commit_graph(&f.repo).await.unwrap();
+    assert!(info.join("commit-graph").exists() || info.join("commit-graphs").exists());
+    let new = f.commit("c.txt", "c\n", "after the graph");
+    ops::refresh_commit_graph(&f.repo).await.unwrap();
+    assert!(info.join("commit-graphs/commit-graph-chain").exists());
+    f.git(&["commit-graph", "verify"]);
+    assert_eq!(f.git(&["log", "-1", "--format=%H"]).trim(), new);
+}
+
+#[tokio::test]
 async fn the_only_worktree_is_described_as_git_would() {
     let as_git_says = |f: &Fixture| {
         let mut trees = parsers::parse_worktrees(&f.git(&["worktree", "list", "--porcelain"]));

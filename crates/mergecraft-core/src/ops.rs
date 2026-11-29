@@ -2369,6 +2369,20 @@ pub async fn ensure_commit_graph(repo: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Adds the commits a fetch brought to the commit-graph, which keeps reading the history in
+/// topological order fast. `--split` writes only the new commits, in a file of their own. Like
+/// [`ensure_commit_graph`] it doesn't wait for the repository lock: git locks the graph itself,
+/// and this must not hold up the user's commands.
+pub async fn refresh_commit_graph(repo: &str) -> Result<()> {
+    if ensure_commit_graph(repo).await? {
+        return Ok(());
+    }
+    if queries::has_head(repo).await? {
+        git(repo, &["commit-graph", "write", "--reachable", "--split"]).await?;
+    }
+    Ok(())
+}
+
 /// Adds the repository at `url` as a submodule in `path` (cloning it there).
 pub async fn submodule_add(
     repo: &str,
