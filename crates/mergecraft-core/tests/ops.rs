@@ -1855,6 +1855,26 @@ async fn watcher_leaves_out_ignored_files() {
 }
 
 #[tokio::test]
+async fn watcher_sees_files_in_folders_made_after_it_started() {
+    let f = Fixture::with_history();
+    let (_handle, mut events) = watching(&f.repo).await;
+    std::fs::create_dir_all(f.path.join("new/deeper")).unwrap();
+    let event = next_change(&mut events).await;
+    assert!(
+        matches!(event, Some(WatchEvent::Changed { worktree: true, .. })),
+        "{event:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    while events.try_recv().is_ok() {}
+    f.write("new/deeper/file.txt", "x\n");
+    let event = next_change(&mut events).await;
+    assert!(
+        matches!(event, Some(WatchEvent::Changed { worktree: true, .. })),
+        "{event:?}"
+    );
+}
+
+#[tokio::test]
 async fn watcher_reports_lock_files_in_the_worktree() {
     let f = Fixture::with_history();
     let (_handle, mut events) = watching(&f.repo).await;
