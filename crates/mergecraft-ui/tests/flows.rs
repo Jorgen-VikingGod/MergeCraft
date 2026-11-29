@@ -359,6 +359,7 @@ async fn staging_reloads_the_status_but_not_the_history() {
         git: false,
         index: true,
         worktree: false,
+        at: std::time::Instant::now(),
     };
     let seen = drive(&mut app, Message::Watched(path.clone(), index)).await;
     assert!(!loaded_history(&seen));
@@ -368,6 +369,7 @@ async fn staging_reloads_the_status_but_not_the_history() {
         git: true,
         index: false,
         worktree: false,
+        at: std::time::Instant::now(),
     };
     let seen = drive(&mut app, Message::Watched(path.clone(), git.clone())).await;
     assert!(
@@ -377,6 +379,7 @@ async fn staging_reloads_the_status_but_not_the_history() {
     assert!(!loaded_history(&seen));
 
     // A commit is new history.
+    let during = std::time::Instant::now();
     let seen = drive(
         &mut app,
         Message::Run(Command::Commit {
@@ -388,9 +391,24 @@ async fn staging_reloads_the_status_but_not_the_history() {
     .await;
     assert!(loaded_history(&seen));
     assert_eq!(app.current().unwrap().commits[0].subject, "add new");
+    // The watcher's report of the commit's own changes comes after them: they are read.
+    let own = WatchEvent::Changed {
+        git: true,
+        index: true,
+        worktree: false,
+        at: during,
+    };
+    let seen = drive(&mut app, Message::Watched(path.clone(), own)).await;
+    assert_eq!(seen.len(), 1, "no second refresh: {seen:?}");
 
     // So is one made outside MergeCraft, which only the watcher sees.
     f.commit("b.txt", "changed\n", "made in a terminal");
+    let git = WatchEvent::Changed {
+        git: true,
+        index: false,
+        worktree: false,
+        at: std::time::Instant::now(),
+    };
     drive(&mut app, Message::Watched(path, git)).await;
     assert_eq!(
         app.current().unwrap().commits[0].subject,
@@ -4302,4 +4320,169 @@ async fn a_cut_off_message_or_branch_name_shows_in_full_under_the_pointer() {
     assert_eq!(extra(long, row), 1, "the message shows in full");
     assert_eq!(extra(branch, sidebar), 1, "the branch name shows in full");
     assert_eq!(extra("short", row), 0, "a message that fits has no tooltip");
+}
+
+/// Runs tasks that were started earlier, as the window would once their results come in.
+async fn finish(app: &mut App, tasks: Vec<mergecraft_ui::task::Task<Message>>) -> Vec<Message> {
+    let mut seen = Vec::new();
+    for task in tasks {
+        if let Some(mut stream) = task.into_stream() {
+            while let Some(message) = stream.next().await {
+                seen.extend(drive(app, message).await);
+            }
+        }
+    }
+    seen
+}
+
+fn shown_path(pane: &mergecraft_ui::app::DiffPane) -> Option<String> {
+    pane.diff.as_ref().and_then(|diff| diff.new_path.clone())
+}
+
+#[tokio::test]
+async fn a_commit_shown_again_starts_no_git() {
+    let f = fixture();
+    let mut app = opened(&f, false).await;
+    let second = sha_of(&app, "second commit");
+    let first = sha_of(&app, "first commit");
+    let (_, spawns) =
+        mergecraft_core::runner::count_spawns(drive(&mut app, Message::Select(second.clone())))
+            .await;
+    // The commit with its files, and its diff (a guess at the file shown before may add one).
+    assert!(spawns <= 3, "{spawns} git processes for a click");
+    assert_eq!(
+        shown_path(&app.current().unwrap().commit_pane).as_deref(),
+        Some("b.txt")
+    );
+    drive(&mut app, Message::Select(first)).await;
+    assert_eq!(
+        shown_path(&app.current().unwrap().commit_pane).as_deref(),
+        Some("a.txt")
+    );
+    let (_, spawns) =
+        mergecraft_core::runner::count_spawns(drive(&mut app, Message::Select(second))).await;
+    assert_eq!(spawns, 0, "a commit read before comes from the cache");
+    assert_eq!(
+        shown_path(&app.current().unwrap().commit_pane).as_deref(),
+        Some("b.txt")
+    );
+}
+
+#[tokio::test]
+async fn switching_tabs_while_a_commit_loads_shows_it_in_its_own_tab() {
+    let first = fixture();
+    let second = fixture();
+    let mut app = opened(&first, false).await;
+    drive(&mut app, Message::OpenPath(second.repo.clone())).await;
+    drive(&mut app, Message::Activate(0)).await;
+    let sha = sha_of(&app, "second commit");
+    let pending = app.update(Message::Select(sha.clone()));
+    drive(&mut app, Message::Activate(1)).await;
+    let shown_before = shown_path(&app.tabs[1].commit_pane);
+    finish(&mut app, vec![pending]).await;
+    let tab = &app.tabs[0];
+    assert_eq!(
+        tab.detail.as_ref().map(|detail| detail.sha.as_str()),
+        Some(sha.as_str())
+    );
+    assert_eq!(shown_path(&tab.commit_pane).as_deref(), Some("b.txt"));
+    assert_eq!(
+        shown_path(&app.tabs[1].commit_pane),
+        shown_before,
+        "the tab in front keeps its own diff"
+    );
+}
+
+#[tokio::test]
+async fn holding_down_reads_only_the_commit_it_stops_on() {
+    let f = empty_fixture();
+    for i in 0..12 {
+        f.commit(&format!("f{i}.txt"), "text\n", &format!("commit {i}"));
+    }
+    let mut app = opened(&f, false).await;
+    let pending: Vec<_> = (0..10)
+        .map(|_| app.update(Message::Key(egui::Key::ArrowDown, Modifiers::NONE)))
+        .collect();
+    let seen = finish(&mut app, pending).await;
+    let reads = seen
+        .iter()
+        .filter(|message| matches!(message, Message::DetailLoaded(..)))
+        .count();
+    assert_eq!(reads, 1, "only the commit the keys stopped on is read");
+    let tab = app.current().unwrap();
+    assert_eq!(tab.selected, Some(sha_of(&app, "commit 1")));
+    assert_eq!(
+        tab.detail.as_ref().map(|detail| &detail.sha),
+        tab.selected.as_ref()
+    );
+    assert_eq!(shown_path(&tab.commit_pane).as_deref(), Some("f1.txt"));
+}
+
+#[tokio::test]
+async fn a_tab_behind_another_reads_its_changes_when_shown() {
+    let first = fixture();
+    let second = fixture();
+    let mut app = opened(&first, false).await;
+    drive(&mut app, Message::OpenPath(second.repo.clone())).await;
+    assert_eq!(app.active, 1);
+    first.commit("new.txt", "new\n", "made while behind");
+    let changed = WatchEvent::Changed {
+        git: true,
+        index: true,
+        worktree: true,
+        at: std::time::Instant::now(),
+    };
+    let (_, spawns) = mergecraft_core::runner::count_spawns(drive(
+        &mut app,
+        Message::Watched(first.repo.clone(), changed),
+    ))
+    .await;
+    assert_eq!(spawns, 0, "nothing is read for a tab that isn't shown");
+    assert!(
+        !app.tabs[0]
+            .commits
+            .iter()
+            .any(|c| c.subject == "made while behind")
+    );
+
+    let seen = drive(&mut app, Message::Activate(0)).await;
+    let refreshes = seen
+        .iter()
+        .filter(|message| matches!(message, Message::RefreshDone(..)))
+        .count();
+    assert_eq!(refreshes, 1, "one refresh once it is shown");
+    let tab = app.current().unwrap();
+    assert_eq!(tab.commits[0].subject, "made while behind");
+    // The commit shown before is still there, and still shown.
+    assert_eq!(tab.selected.as_ref(), Some(&tab.commits[1].sha));
+    assert_eq!(tab.detail.as_ref().map(|d| &d.sha), tab.selected.as_ref());
+}
+
+#[tokio::test]
+async fn a_tab_whose_history_changed_behind_another_still_shows_a_commit() {
+    let first = fixture();
+    let second = fixture();
+    let mut app = opened(&first, false).await;
+    drive(&mut app, Message::OpenPath(second.repo.clone())).await;
+    drive(&mut app, Message::Activate(0)).await;
+    // Rewritten: the commit shown is gone from the history, which is read while the tab is
+    // behind another.
+    first.git(&["tag", "-d", "v1.0"]);
+    first.git(&["commit", "-q", "--amend", "-m", "merge side, reworded"]);
+    let pending = app.update(Message::Refresh);
+    drive(&mut app, Message::Activate(1)).await;
+    finish(&mut app, vec![pending]).await;
+    let tab = &app.tabs[0];
+    assert_eq!(tab.commits[0].subject, "merge side, reworded");
+    assert_eq!(
+        tab.selected.as_ref(),
+        Some(&tab.commits[0].sha),
+        "a commit is picked"
+    );
+    assert!(tab.detail.is_none(), "and read only once the tab is shown");
+
+    drive(&mut app, Message::Activate(0)).await;
+    let tab = app.current().unwrap();
+    assert_eq!(tab.detail.as_ref().map(|d| &d.sha), tab.selected.as_ref());
+    assert!(tab.commit_pane.diff.is_some());
 }

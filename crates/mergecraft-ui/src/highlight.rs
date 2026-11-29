@@ -20,6 +20,13 @@ static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_ne
 static LIGHT_THEME: LazyLock<Theme> = LazyLock::new(|| syntax_theme(&crate::theme::LIGHT));
 static DARK_THEME: LazyLock<Theme> = LazyLock::new(|| syntax_theme(&crate::theme::DARK));
 
+/// Loads the syntax definitions and themes, so the first diff shown isn't late for them.
+pub fn warm_up() {
+    LazyLock::force(&SYNTAXES);
+    LazyLock::force(&LIGHT_THEME);
+    LazyLock::force(&DARK_THEME);
+}
+
 /// Coloured runs per (hunk, line): colour and byte range within the line's text.
 pub type Highlights = HashMap<(usize, usize), Vec<(Color32, std::ops::Range<usize>)>>;
 

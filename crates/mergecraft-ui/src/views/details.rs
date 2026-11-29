@@ -4,8 +4,8 @@ use egui::{Align, Align2, Color32, Label, Layout, Margin, RichText, Sense, Ui, v
 use mergecraft_core::model::FileChange;
 
 use super::widgets::{
-    GRIP, accent, badge, btn, danger, file_row, fill, heading, hline, mono, muted, placeholder,
-    region, scroll, split_x, splitter, text,
+    FILE_ROW, GRIP, accent, badge, btn, danger, file_row, fill, heading, hline, mono, muted,
+    placeholder, region, rows, scroll, split_x, splitter, text,
 };
 use super::{Cx, diff};
 use crate::actions::{Action, MenuRequest};
@@ -36,9 +36,24 @@ fn files(
         });
         return;
     }
-    let scrolled = scroll(("files", id)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        for file in list {
+    // Only the rows in view are laid out: a commit can change thousands of files. One picked
+    // with the keyboard is scrolled to, as it may not be drawn yet.
+    let last_picked = egui::Id::unique(("files-picked", id));
+    let before = ui.data(|data| data.get_temp::<Option<String>>(last_picked));
+    let reveal = if before.as_ref().map(Option::as_deref) == Some(selected) {
+        None
+    } else {
+        ui.data_mut(|data| data.insert_temp(last_picked, selected.map(str::to_owned)));
+        selected.and_then(|path| list.iter().position(|file| file.path == path))
+    };
+    let scrolled = rows(
+        ui,
+        scroll(("files", id)),
+        FILE_ROW,
+        list.len(),
+        reveal,
+        |ui, index| {
+            let file = &list[index];
             let row = file_row(ui, cx, file, selected == Some(file.path.as_str()), None);
             if row.row.clicked() {
                 cx.send(Message::PickFile(file.path.clone()));
@@ -51,8 +66,8 @@ fn files(
                     rev: Some(rev.to_owned()),
                 }));
             }
-        }
-    });
+        },
+    );
     super::widgets::scroll_shadows(ui, cx.look(), &scrolled);
 }
 
@@ -166,6 +181,10 @@ pub fn commit(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
         placeholder(ui, look, "Loading…");
         return;
     };
+    if tab.selected.as_deref() != Some(detail.sha.as_str()) {
+        // Another commit is on its way: the one still shown is dimmed until it arrives.
+        ui.multiply_opacity(0.55);
+    }
     let empty = if detail.files.is_empty() {
         tr("This commit has no file changes")
     } else {

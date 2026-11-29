@@ -86,6 +86,8 @@ impl Shell {
             .enable_all()
             .build()
             .expect("the async runtime starts");
+        // Loading the syntaxes takes a moment: done now, not when the first diff wants colours.
+        runtime.spawn_blocking(crate::highlight::warm_up);
         let (outbox, inbox) = channel();
         let system_dark = desktop.dark(&cc.egui_ctx);
         let (mut app, task) = App::boot(repo, system_dark);

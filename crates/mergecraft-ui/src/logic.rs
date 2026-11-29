@@ -1022,6 +1022,8 @@ pub type Ticket = (Scope, u64);
 pub struct Refreshes {
     running: Option<(Scope, std::time::Instant, u64)>,
     waiting: Option<Scope>,
+    /// The scope and start of the refresh started last, running or not.
+    last: Option<(Scope, std::time::Instant)>,
 }
 
 impl Refreshes {
@@ -1034,8 +1036,20 @@ impl Refreshes {
     fn start(&mut self, scope: Scope) -> Ticket {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.running = Some((scope, std::time::Instant::now(), id));
+        let now = std::time::Instant::now();
+        self.running = Some((scope, now, id));
+        self.last = Some((scope, now));
         (scope, id)
+    }
+
+    /// Whether a change seen `at` is read already by a refresh of at least `scope`: one that
+    /// started after it, or one waiting to start. After a command its own refresh has read
+    /// what it changed, so the watcher's report of the same changes needs no second one.
+    pub fn covers(&self, scope: Scope, at: std::time::Instant) -> bool {
+        self.waiting >= Some(scope)
+            || self
+                .last
+                .is_some_and(|(last, started)| last >= scope && started > at)
     }
 
     /// A refresh is wanted: the one to start right away, or `None` when it waits.
@@ -1112,9 +1126,112 @@ pub fn graph_offset(offset: f32, content: f32, shown: f32) -> f32 {
     offset.clamp(0.0, (content - shown).max(0.0))
 }
 
+/// Lines added and removed in a diff.
+pub fn diff_stats(diff: &mergecraft_core::model::FileDiff) -> (usize, usize) {
+    let lines = diff.hunks.iter().flat_map(|hunk| &hunk.lines);
+    lines.fold((0, 0), |(added, removed), line| match line.t {
+        '+' => (added + 1, removed),
+        '-' => (added, removed + 1),
+        _ => (added, removed),
+    })
+}
+
+/// Things already read from git, kept so that showing them again starts no process: the
+/// `capacity` used last are kept, the one used longest ago goes first.
+#[derive(Debug, Clone)]
+pub struct Lru<K, V> {
+    capacity: usize,
+    entries: std::collections::HashMap<K, (V, u64)>,
+    clock: u64,
+}
+
+impl<K: std::hash::Hash + Eq + Clone, V: Clone> Lru<K, V> {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: std::collections::HashMap::new(),
+            clock: 0,
+        }
+    }
+
+    pub fn get(&mut self, key: &K) -> Option<V> {
+        self.clock += 1;
+        let clock = self.clock;
+        self.entries.get_mut(key).map(|(value, used)| {
+            *used = clock;
+            value.clone()
+        })
+    }
+
+    pub fn insert(&mut self, key: K, value: V) {
+        self.clock += 1;
+        if self.entries.len() >= self.capacity && !self.entries.contains_key(&key) {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(key, (value, self.clock));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_seen_before_a_refresh_started_is_read_by_it() {
+        let mut refreshes = Refreshes::default();
+        let before = std::time::Instant::now();
+        assert!(!refreshes.covers(Scope::Status, before));
+        let (_, id) = refreshes.request(Scope::Status).unwrap();
+        assert!(refreshes.covers(Scope::Status, before));
+        assert!(
+            !refreshes.covers(Scope::Full, before),
+            "a status refresh reads no refs"
+        );
+        let after = std::time::Instant::now() + std::time::Duration::from_millis(1);
+        assert!(!refreshes.covers(Scope::Status, after));
+        assert!(refreshes.request(Scope::Full).is_none());
+        assert!(
+            refreshes.covers(Scope::Full, after),
+            "the waiting one starts later"
+        );
+        refreshes.finished(id);
+        assert!(refreshes.covers(Scope::Full, before));
+    }
+
+    #[test]
+    fn the_cache_drops_what_was_used_longest_ago() {
+        let mut cache = Lru::new(2);
+        cache.insert("a", 1);
+        cache.insert("b", 2);
+        assert_eq!(cache.get(&"a"), Some(1));
+        cache.insert("c", 3);
+        assert_eq!(cache.get(&"b"), None, "b was used longest ago");
+        assert_eq!(cache.get(&"a"), Some(1));
+        assert_eq!(cache.get(&"c"), Some(3));
+        cache.insert("c", 4);
+        assert_eq!((cache.len(), cache.get(&"c")), (2, Some(4)));
+        cache.clear();
+        assert!(cache.is_empty());
+    }
 
     #[test]
     fn the_ref_filter_ignores_case() {

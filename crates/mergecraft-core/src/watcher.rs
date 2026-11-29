@@ -29,18 +29,24 @@ const MAX_BATCH: Duration = Duration::from_millis(400);
 pub enum WatchEvent {
     /// `git`: refs, HEAD, config or an operation in progress changed, so everything is reloaded.
     /// `index`: only what is staged changed. `worktree`: files that git doesn't ignore changed.
+    /// `at` is when the last of these changes was seen: a refresh started after it has
+    /// read them already.
     Changed {
         git: bool,
         index: bool,
         worktree: bool,
+        at: Instant,
     },
     Error(String),
 }
 
 /// Watching stops when this is dropped.
 pub struct Watcher {
-    _watcher: notify::RecommendedWatcher,
+    _watcher: Shared,
 }
+
+/// The watcher, which the thread reading its events adds new folders to (on Linux).
+type Shared = std::sync::Arc<std::sync::Mutex<notify::RecommendedWatcher>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -186,6 +192,20 @@ impl Ignores {
         self.global.matched(path, is_dir).is_ignore()
     }
 
+    /// Whether a file git tracks, although it is ignored, lies in `dir`.
+    fn holds_tracked(&mut self, dir: &Path) -> bool {
+        if self.tracked.is_none() {
+            match (self.list_tracked)() {
+                Some(listed) => self.tracked = Some(listed),
+                None => return true,
+            }
+        }
+        let root = &self.root;
+        self.tracked
+            .as_ref()
+            .is_some_and(|tracked| tracked.iter().any(|file| root.join(file).starts_with(dir)))
+    }
+
     /// Whether git ignores `path`: it, or a folder it is in, is ignored.
     fn ignored(&mut self, path: &Path) -> bool {
         let Ok(relative) = path.strip_prefix(&self.root) else {
@@ -241,6 +261,8 @@ fn classify(repo: &Path, git_dirs: &[PathBuf], ignores: &mut Ignores, path: &Pat
 /// elsewhere (linked worktrees, submodules). `on_event` runs on a background thread.
 pub async fn watch(repo: &str, on_event: impl Fn(WatchEvent) + Send + 'static) -> Result<Watcher> {
     let root = paths::resolve(repo);
+    // Known before the folders are walked, which happens before this returns.
+    let tracked = tracked_ignored(repo).await;
     let mut git_dirs = vec![paths::resolve(queries::git_dir(repo).await?)];
     let common = paths::resolve(queries::common_dir(repo).await?);
     let list_tracked: ListTracked = match tokio::runtime::Handle::try_current() {
@@ -251,30 +273,102 @@ pub async fn watch(repo: &str, on_event: impl Fn(WatchEvent) + Send + 'static) -
         // Not in a runtime (never so in the app): nothing ignored is tracked.
         Err(_) => Box::new(|| Some(HashSet::new())),
     };
-    let ignores = Ignores::new(&root, &common, list_tracked);
+    let mut ignores = Ignores::new(&root, &common, list_tracked);
+    ignores.tracked = tracked;
     if !git_dirs.contains(&common) {
         git_dirs.push(common);
     }
 
     let (sender, receiver) = mpsc::channel();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+    let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         let _ = sender.send(event);
     })
     .map_err(|error| Error::Invalid(error.to_string()))?;
-    let mode = RecursiveMode::Recursive;
-    watcher
-        .watch(&root, mode)
-        .map_err(|error| Error::Invalid(error.to_string()))?;
-    for git_dir in git_dirs
-        .iter()
-        .filter(|git_dir| !git_dir.starts_with(&root))
+    let watcher: Shared = std::sync::Arc::new(std::sync::Mutex::new(watcher));
     {
-        watcher
-            .watch(git_dir, mode)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let mut shared = watcher
+            .lock()
+            .map_err(|_| Error::Invalid("watcher".into()))?;
+        watch_tree(&mut shared, &root, &mut ignores)?;
+        let mode = RecursiveMode::Recursive;
+        for git_dir in git_dirs
+            .iter()
+            .filter(|git_dir| SINGLE_FOLDERS || !git_dir.starts_with(&root))
+        {
+            shared
+                .watch(git_dir, mode)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+        }
     }
-    std::thread::spawn(move || batch_events(&receiver, &root, &git_dirs, ignores, &on_event));
+    let weak = std::sync::Arc::downgrade(&watcher);
+    let add = move |dir: &Path, ignores: &mut Ignores| {
+        if let Some(watcher) = weak.upgrade()
+            && let Ok(mut watcher) = watcher.lock()
+        {
+            let _ = watch_tree(&mut watcher, dir, ignores);
+        }
+    };
+    std::thread::spawn(move || batch_events(&receiver, &root, &git_dirs, ignores, add, &on_event));
     Ok(Watcher { _watcher: watcher })
+}
+
+/// Linux watches each folder on its own (inotify): a recursive watch would add one for every
+/// folder under ignored ones too (`target/`, `node_modules/`), and run into the system's limit
+/// in a big tree. There only the folders git doesn't ignore are watched, and new ones as they
+/// appear. Elsewhere one watch covers the whole tree, and ignored changes are left out later.
+const SINGLE_FOLDERS: bool = cfg!(target_os = "linux");
+
+/// Watches `dir` and what is under it: the whole tree, or with [`SINGLE_FOLDERS`] each folder
+/// git doesn't ignore (or that holds files git tracks anyway).
+fn watch_tree(
+    watcher: &mut notify::RecommendedWatcher,
+    dir: &Path,
+    ignores: &mut Ignores,
+) -> Result<()> {
+    let fail = |error: notify::Error| Error::Invalid(error.to_string());
+    if !SINGLE_FOLDERS {
+        return watcher.watch(dir, RecursiveMode::Recursive).map_err(fail);
+    }
+    watcher
+        .watch(dir, RecursiveMode::NonRecursive)
+        .map_err(fail)?;
+    for folder in folders(dir, ignores) {
+        // A folder gone again is no loss; running out of watches is worth saying.
+        if let Err(error) = watcher.watch(&folder, RecursiveMode::NonRecursive)
+            && matches!(error.kind, notify::ErrorKind::MaxFilesWatch)
+        {
+            return Err(fail(error));
+        }
+    }
+    Ok(())
+}
+
+/// The folders under `from` (not `from` itself) that [`watch_tree`] watches one by one.
+fn folders(from: &Path, ignores: &mut Ignores) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![from.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Links to folders are left alone, as a recursive watch leaves them.
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            if name == ".git" || IGNORED_DIRS.iter().any(|ignored| name == *ignored) {
+                continue;
+            }
+            let path = entry.path();
+            if ignores.matched(&path, true) && !ignores.holds_tracked(&path) {
+                continue;
+            }
+            found.push(path.clone());
+            stack.push(path);
+        }
+    }
+    found
 }
 
 /// The files git tracks although an ignore rule matches them.
@@ -302,23 +396,37 @@ fn batch_events(
     root: &Path,
     git_dirs: &[PathBuf],
     mut ignores: Ignores,
+    add: impl Fn(&Path, &mut Ignores),
     on_event: &impl Fn(WatchEvent),
 ) {
     while let Ok(first) = receiver.recv() {
         let (mut git, mut index, mut worktree) = (false, false, false);
+        let mut at = Instant::now();
         let mut note = |event: notify::Result<Event>| -> std::result::Result<(), String> {
             let event = event.map_err(|error| error.to_string())?;
             // Reads are not changes; reacting to them would make every refresh trigger the next.
             if matches!(event.kind, EventKind::Access(_)) {
                 return Ok(());
             }
+            // A folder made or moved here is watched too, when folders are watched one by one.
+            let arrived = SINGLE_FOLDERS
+                && matches!(
+                    event.kind,
+                    EventKind::Create(_) | EventKind::Modify(notify::event::ModifyKind::Name(_))
+                );
             for path in &event.paths {
                 match classify(root, git_dirs, &mut ignores, path) {
                     Some(Kind::Git) => git = true,
                     Some(Kind::Index) => index = true,
-                    Some(Kind::Worktree) => worktree = true,
-                    None => {}
+                    Some(Kind::Worktree) => {
+                        worktree = true;
+                        if arrived && path.is_dir() {
+                            add(path, &mut ignores);
+                        }
+                    }
+                    None => continue,
                 }
+                at = Instant::now();
             }
             Ok(())
         };
@@ -348,6 +456,7 @@ fn batch_events(
                 git,
                 index,
                 worktree,
+                at,
             });
         }
     }

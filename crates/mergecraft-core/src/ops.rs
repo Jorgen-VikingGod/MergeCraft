@@ -2098,14 +2098,8 @@ pub async fn open_diff_tool(
     Ok(ok(&run(repo, &args, Options::slow()).await?))
 }
 
-/// The id of the empty tree in this repository's hash.
 async fn empty_tree(repo: &str) -> Result<String> {
-    let options = Options {
-        stdin: Some(b""),
-        ..Options::default()
-    };
-    let result = run(repo, &["hash-object", "-t", "tree", "--stdin"], options).await?;
-    Ok(result.out().trim().to_owned())
+    queries::empty_tree(repo).await
 }
 
 /// Resolves a conflicted file in an external merge tool, and returns once the tool is closed.
@@ -2373,6 +2367,20 @@ pub async fn ensure_commit_graph(repo: &str) -> Result<bool> {
     }
     git(repo, &["commit-graph", "write", "--reachable"]).await?;
     Ok(true)
+}
+
+/// Adds the commits a fetch brought to the commit-graph, which keeps reading the history in
+/// topological order fast. `--split` writes only the new commits, in a file of their own. Like
+/// [`ensure_commit_graph`] it doesn't wait for the repository lock: git locks the graph itself,
+/// and this must not hold up the user's commands.
+pub async fn refresh_commit_graph(repo: &str) -> Result<()> {
+    if ensure_commit_graph(repo).await? {
+        return Ok(());
+    }
+    if queries::has_head(repo).await? {
+        git(repo, &["commit-graph", "write", "--reachable", "--split"]).await?;
+    }
+    Ok(())
 }
 
 /// Adds the repository at `url` as a submodule in `path` (cloning it there).

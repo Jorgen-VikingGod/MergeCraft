@@ -12,6 +12,8 @@ pub const US: char = '\x1f';
 pub const LOG_FORMAT: &str = "--format=%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s";
 pub const DETAIL_FORMAT: &str =
     "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%D%x1f%B";
+/// `git show` of one commit with its signature and, after a NUL, its files (`--name-status -z`).
+pub const SHOW_FORMAT: &str = "--format=%G?%x1f%GS%x1f%GK%x1f%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%D%x1f%B%x1e";
 pub const REF_FORMAT: &str = "--format=%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(HEAD)%1f%(*objectname)%1f%(contents:subject)%1f%(creatordate:unix)";
 pub const STASH_FORMAT: &str = "--format=%gd%x1f%H%x1f%at%x1f%gs";
 pub const REFLOG_FORMAT: &str = "--format=%H%x1f%gd%x1f%gs%x1f%ct%x1f%s%x1f%an";
@@ -120,6 +122,19 @@ pub fn parse_commit_detail(out: &str) -> Option<CommitDetail> {
         files: Vec::new(),
         signature: None,
     })
+}
+
+/// Parses `git show -z --name-status` with [`SHOW_FORMAT`]: the commit, its signature and its
+/// files in one go.
+pub fn parse_commit_show(out: &str) -> Option<CommitDetail> {
+    let (head, files) = out.split_once('\0').unwrap_or((out, ""));
+    let head = head.strip_suffix(RS)?;
+    let mut parts = head.splitn(4, US);
+    let (status, signer, key) = (parts.next()?, parts.next()?, parts.next()?);
+    let mut detail = parse_commit_detail(parts.next()?)?;
+    detail.signature = parse_signature(&format!("{status}{US}{signer}{US}{key}"));
+    detail.files = parse_name_status(files.trim_start_matches('\n'));
+    Some(detail)
 }
 
 /// The protocol and host (with port) of an http(s) remote URL, without any user name or
@@ -1133,6 +1148,25 @@ pub fn attributes_use_lfs(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_shown_commit_brings_its_signature_and_files() {
+        let out = "G\x1fAda\x1fKEY\x1fabc\x1fp1 p2\x1fAda\x1fa@x\x1f10\x1fBob\x1fb@x\x1f20\x1f\x1f\
+            Subject\n\nBody\n\x1e\0\nM\0a.txt\0R087\0old.txt\0new.txt\0";
+        let detail = super::parse_commit_show(out).unwrap();
+        assert_eq!(detail.sha, "abc");
+        assert_eq!(detail.parents, ["p1", "p2"]);
+        assert_eq!(detail.message, "Subject\n\nBody");
+        assert_eq!(detail.signature.as_ref().unwrap().signer, "Ada");
+        assert_eq!(detail.files.len(), 2);
+        assert_eq!(detail.files[1].status, "R");
+        assert_eq!(detail.files[1].orig_path.as_deref(), Some("old.txt"));
+        let empty =
+            "N\x1f\x1f\x1fabc\x1f\x1fAda\x1fa@x\x1f10\x1fBob\x1fb@x\x1f20\x1f\x1fEmpty\n\x1e\0";
+        let detail = super::parse_commit_show(empty).unwrap();
+        assert!(detail.signature.is_none() && detail.files.is_empty());
+        assert!(detail.parents.is_empty());
+    }
 
     #[test]
     fn lfs_patterns_and_locks_are_read() {

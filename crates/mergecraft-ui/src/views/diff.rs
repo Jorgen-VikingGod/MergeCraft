@@ -7,7 +7,7 @@ use egui::{
     Align, Align2, Color32, CursorIcon, FontId, Galley, Layout, Pos2, Rect, Sense, Stroke, Ui,
     Vec2, vec2,
 };
-use mergecraft_core::model::{DiffLine, FileDiff};
+use mergecraft_core::model::DiffLine;
 
 use super::widgets::{
     accent, bar, btn, danger, fill, hline, paint_text, placeholder, region, scroll, segmented,
@@ -26,15 +26,6 @@ const TEXT_MARGIN: f32 = 12.0;
 const OVERSCAN: usize = 6;
 const HUNK_HEIGHT: f32 = 33.0;
 const TAB_WIDTH: usize = 4;
-
-fn stats(diff: &FileDiff) -> (usize, usize) {
-    let lines = diff.hunks.iter().flat_map(|hunk| &hunk.lines);
-    lines.fold((0, 0), |(added, removed), line| match line.t {
-        '+' => (added + 1, removed),
-        '-' => (added, removed + 1),
-        _ => (added, removed),
-    })
-}
 
 /// Columns a line takes up: tabs are wider, and so are East Asian characters.
 fn columns(line: &str) -> usize {
@@ -401,7 +392,7 @@ pub fn view(
         placeholder(ui, look, empty);
         return;
     };
-    let (added, removed) = stats(diff);
+    let (added, removed) = pane.stats;
     let title = match (&diff.old_path, &diff.new_path) {
         (Some(old), Some(new)) if old != new => format!("{old} → {new}"),
         (_, Some(new)) => new.clone(),

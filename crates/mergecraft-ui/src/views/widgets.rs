@@ -193,9 +193,16 @@ pub fn code_block(
 ) {
     let font = look.mono(12.5);
     let row = (font.size * 1.45).round();
-    let shown: Vec<String> = lines
+    // Drawn every frame: only lines with tabs are copied.
+    let shown: Vec<std::borrow::Cow<'_, str>> = lines
         .iter()
-        .map(|line| line.replace('\t', "    "))
+        .map(|line| {
+            if line.contains('\t') {
+                line.replace('\t', "    ").into()
+            } else {
+                line.as_str().into()
+            }
+        })
         .collect();
     egui::ScrollArea::horizontal()
         .id_salt(id)

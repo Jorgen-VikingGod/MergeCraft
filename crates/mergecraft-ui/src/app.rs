@@ -74,7 +74,17 @@ pub enum DiffRow {
 
 /// A virtualised diff.
 pub struct DiffPane {
-    pub diff: Option<FileDiff>,
+    pub diff: Option<Arc<FileDiff>>,
+    /// Lines added and removed in `diff`, counted once when it arrives.
+    pub stats: (usize, usize),
+    /// What the diff shown or being read is, when it is one that never changes (a commit's):
+    /// asking for it again while it is shown or on its way starts nothing.
+    pub key: Option<DiffKey>,
+    /// The read under way, stopped when another one replaces it.
+    pub running: Option<Handle>,
+    /// The read under way was started before the commit's files were known, for the file
+    /// shown last: if the commit didn't change it, the result is dropped.
+    pub speculative: bool,
     pub rows: Vec<DiffRow>,
     pub highlights: Option<Arc<Highlights>>,
     /// Whether the colours asked for were made for the dark theme; `None` when none were.
@@ -99,6 +109,10 @@ impl Default for DiffPane {
     fn default() -> Self {
         Self {
             diff: None,
+            stats: (0, 0),
+            key: None,
+            running: None,
+            speculative: false,
             rows: Vec::new(),
             highlights: None,
             highlighted_dark: None,
@@ -119,7 +133,10 @@ impl Default for DiffPane {
 impl DiffPane {
     fn clear(&mut self) {
         self.token += 1;
+        self.stop();
+        self.key = None;
         self.diff = None;
+        self.stats = (0, 0);
         self.rows.clear();
         self.layout.get_mut().0 = -1.0;
         self.max_cols.set(None);
@@ -129,6 +146,14 @@ impl DiffPane {
         self.loading = false;
         self.selection.clear();
         self.anchor = None;
+    }
+
+    /// Stops the read under way, if any; its git process ends with it.
+    fn stop(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.abort();
+        }
+        self.speculative = false;
     }
 
     pub fn rebuild_rows(&mut self, split: bool) {
@@ -162,14 +187,48 @@ impl DiffPane {
     }
 }
 
+/// What a commit's diff is compared with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Base {
+    /// Not known yet: git looks the first parent up.
+    Lookup,
+    /// A root commit, compared with the empty tree.
+    Root,
+    Parent(String),
+}
+
+impl Base {
+    /// The first of a commit's parents.
+    pub fn of(parents: &[String]) -> Self {
+        parents
+            .first()
+            .map_or(Self::Root, |parent| Self::Parent(parent.clone()))
+    }
+}
+
+/// A diff that never changes, as a cache key: one file of a commit against its parent, with
+/// the settings it was read with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DiffKey {
+    base: Base,
+    sha: String,
+    path: String,
+    orig: Option<String>,
+    context: i64,
+    ignore_whitespace: bool,
+}
+
 pub enum DiffRequest {
     Working {
         path: String,
         staged: bool,
         orig: Option<String>,
+        /// An untracked file, read from disk rather than through git.
+        untracked: bool,
     },
     Commit {
         sha: String,
+        base: Base,
         path: String,
         orig: Option<String>,
     },
@@ -182,6 +241,29 @@ pub enum DiffRequest {
         name: String,
         path: String,
     },
+}
+
+impl DiffRequest {
+    /// The key a diff is cached under; `None` for one that can change (the working tree, or
+    /// refs that can move).
+    fn cache_key(&self, context: i64, ignore_whitespace: bool) -> Option<DiffKey> {
+        match self {
+            Self::Commit {
+                sha,
+                base,
+                path,
+                orig,
+            } if *base != Base::Lookup => Some(DiffKey {
+                base: base.clone(),
+                sha: sha.clone(),
+                path: path.clone(),
+                orig: orig.clone(),
+                context,
+                ignore_whitespace,
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +343,12 @@ pub struct RepoTab {
     pub selected_ref: Option<String>,
     pub detail: Option<CommitDetail>,
     pub detail_error: Option<String>,
+    /// The detail being read, stopped when another commit is picked.
+    pub detail_running: Option<Handle>,
+    /// Commits already read, by sha: a commit never changes, so these never go stale.
+    pub details: logic::Lru<String, CommitDetail>,
+    /// Diffs of commits already read (see `DiffKey`).
+    pub diffs: logic::Lru<DiffKey, Arc<FileDiff>>,
     pub selected_file: Option<String>,
     /// The keyboard moves through the commit's files rather than the commits: set by picking
     /// a file, cleared by picking a commit.
@@ -315,6 +403,12 @@ pub struct RepoTab {
     pub show_stashes: bool,
     /// The refresh running in the background, and the one waiting for it.
     pub refreshes: logic::Refreshes,
+    /// What changed on disk while the tab wasn't in front: read when it is shown again.
+    pub stale: Option<Scope>,
+    /// `change_count()` for the current status, once counted.
+    pub change_count: Cell<Option<usize>>,
+    /// `ref_tree()`'s rows per list, with the key they were made for.
+    pub ref_trees: RefCell<std::collections::HashMap<String, (u64, RefTree)>>,
     /// The history load started last; a load that finishes after a newer one started is
     /// dropped.
     pub log_generation: u64,
@@ -322,6 +416,15 @@ pub struct RepoTab {
     /// refresh that finds both the same leaves the history as it is.
     pub log_basis: Option<(u64, LogQuery)>,
 }
+
+/// The rows of one ref list in the sidebar, shared between frames.
+pub type RefTree = Arc<Vec<logic::TreeRow>>;
+
+/// How many commits and commit diffs each tab keeps once read.
+const DETAIL_CACHE: usize = 256;
+const DIFF_CACHE: usize = 128;
+/// How long the keyboard has to rest on a commit before its details are read.
+pub const SELECT_SETTLE: Duration = Duration::from_millis(60);
 
 impl RepoTab {
     fn new(path: String, log_limit: usize) -> Self {
@@ -346,6 +449,9 @@ impl RepoTab {
             selected_ref: None,
             detail: None,
             detail_error: None,
+            detail_running: None,
+            details: logic::Lru::new(DETAIL_CACHE),
+            diffs: logic::Lru::new(DIFF_CACHE),
             selected_file: None,
             files_focused: false,
             commit_pane: DiffPane::default(),
@@ -381,6 +487,9 @@ impl RepoTab {
             co_authors: String::new(),
             picked_commits: Vec::new(),
             refreshes: logic::Refreshes::default(),
+            stale: None,
+            change_count: Cell::new(None),
+            ref_trees: RefCell::default(),
             log_generation: 0,
             log_basis: None,
         }
@@ -408,13 +517,45 @@ impl RepoTab {
     }
 
     /// Distinct files with any change.
+    /// Files with changes of any kind, each once. Asked for several times a frame, so it is
+    /// counted once per status.
     pub fn change_count(&self) -> usize {
         let Some(status) = &self.status else { return 0 };
+        if let Some(count) = self.change_count.get() {
+            return count;
+        }
         let mut paths: HashSet<&str> = HashSet::new();
         paths.extend(status.staged.iter().map(|file| file.path.as_str()));
         paths.extend(status.unstaged.iter().map(|file| file.path.as_str()));
         paths.extend(status.conflicts.iter().map(|file| file.path.as_str()));
+        self.change_count.set(Some(paths.len()));
         paths.len()
+    }
+
+    /// The folder rows of a ref list in the sidebar, made again only when the names or the
+    /// folders collapsed change: with thousands of branches, building them is felt per frame.
+    pub fn ref_tree(&self, prefix: &str, names: &[&str], collapsed: &HashSet<String>) -> RefTree {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        names.hash(&mut hasher);
+        let mut folded: Vec<&String> = collapsed
+            .iter()
+            .filter(|key| key.starts_with(prefix))
+            .collect();
+        folded.sort();
+        folded.hash(&mut hasher);
+        let key = hasher.finish();
+        let mut trees = self.ref_trees.borrow_mut();
+        if let Some((known, rows)) = trees.get(prefix)
+            && *known == key
+        {
+            return rows.clone();
+        }
+        let rows = Arc::new(logic::build_tree(prefix, names, |key| {
+            collapsed.contains(key)
+        }));
+        trees.insert(prefix.to_owned(), (key, rows.clone()));
+        rows
     }
 
     pub fn current_branch(&self) -> Option<&str> {
@@ -997,6 +1138,8 @@ pub enum Message {
     LoadMore,
     SetBranchFilter(bool),
     Select(String),
+    /// The keyboard rested on a commit (repository, sha): its details are read now.
+    SelectSettled(String, String),
     ShowCommit(String),
     /// Show the commit a branch or tag points at, and remember which name was picked.
     ShowRef(String, String),
@@ -1004,7 +1147,7 @@ pub enum Message {
     DetailLoaded(String, String, Answer<CommitDetail>),
     PickFile(String),
     Scrolled(f32, f32),
-    DiffLoaded(String, PaneKey, u64, Answer<Option<FileDiff>>),
+    DiffLoaded(String, PaneKey, u64, Answer<Option<Arc<FileDiff>>>),
     /// Colours for a diff: its repository, pane, request, and whether they are for the dark theme.
     HighlightsLoaded(String, PaneKey, u64, bool, Option<Arc<Highlights>>),
     DiffScrolled(PaneKey, f32, Vec2),
@@ -1530,9 +1673,23 @@ impl App {
                 }
                 self.active = index;
                 // The graph shows as much as it can again in the tab now in front.
-                self.tabs[index].graph_width = None;
+                let tab = &mut self.tabs[index];
+                tab.graph_width = None;
+                let path = tab.path.clone();
+                let stale = tab.stale.take();
+                // Picked while the tab was behind, or overtaken by a switch: read it now.
+                let unread = tab.selected.is_some()
+                    && tab.detail.as_ref().map(|detail| &detail.sha) != tab.selected.as_ref()
+                    && tab.detail_running.is_none();
                 self.save_settings();
-                Task::none()
+                // What is known is shown at once; what changed meanwhile is read behind it.
+                let refresh = stale.map_or_else(Task::none, |scope| self.refresh(&path, scope));
+                let detail = if unread {
+                    self.load_selected(&path)
+                } else {
+                    Task::none()
+                };
+                Task::batch([refresh, detail])
             }
             Message::Close(index) => {
                 if index < self.tabs.len() {
@@ -1726,6 +1883,16 @@ impl App {
                 tab.picked_commits.clear();
                 tab.compare = None;
                 self.select(sha)
+            }
+            Message::SelectSettled(path, sha) => {
+                let settled = self
+                    .tab_mut(&path)
+                    .is_some_and(|tab| tab.selected.as_deref() == Some(sha.as_str()));
+                if settled {
+                    self.load_selected(&path)
+                } else {
+                    Task::none()
+                }
             }
             Message::PlanCommits(preset) => self.plan_commits(preset),
             Message::RefVisibility(change) => {
@@ -3019,7 +3186,12 @@ impl App {
                     let path = tab.path.clone();
                     tasks.push(Task::perform(
                         async move {
-                            let result = answer(ops::fetch_background(&path, true).await);
+                            let result = answer(
+                                mergecraft_core::runner::in_background(ops::fetch_background(
+                                    &path, true,
+                                ))
+                                .await,
+                            );
                             (path, result)
                         },
                         |(path, result)| Message::AutoFetched(path, result),
@@ -3035,7 +3207,17 @@ impl App {
                 tab.last_fetch = Instant::now();
                 // A failed background fetch (offline, say) waits for the next round quietly.
                 if result == Ok(true) {
-                    return self.refresh(&path, Scope::Full);
+                    let refresh = self.refresh(&path, Scope::Full);
+                    let graph = Task::perform(
+                        async move {
+                            let _ = mergecraft_core::runner::in_background(
+                                ops::refresh_commit_graph(&path),
+                            )
+                            .await;
+                        },
+                        |()| Message::Tick,
+                    );
+                    return Task::batch([refresh, graph]);
                 }
                 Task::none()
             }
@@ -3251,9 +3433,23 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Watched(path, WatchEvent::Changed { git, .. }) => {
+            Message::Watched(path, WatchEvent::Changed { git, at, .. }) => {
                 // Staging or editing files changes only the status; refs, HEAD or config more.
                 let scope = if git { Scope::Full } else { Scope::Status };
+                // Changes a refresh started since has read (a command's own) need no other.
+                if self
+                    .tab_mut(&path)
+                    .is_some_and(|tab| tab.refreshes.covers(scope, at))
+                {
+                    return Task::none();
+                }
+                // A tab behind another reads nothing until it is shown again.
+                if self.current().is_some_and(|tab| tab.path != path) {
+                    if let Some(tab) = self.tab_mut(&path) {
+                        tab.stale = tab.stale.max(Some(scope));
+                    }
+                    return Task::none();
+                }
                 self.refresh(&path, scope)
             }
             Message::Watched(path, WatchEvent::Error(error)) => {
@@ -3459,6 +3655,7 @@ impl App {
                     .map(|head| format!("refs/heads/{head}"))
                     .filter(|full| tab.ref_view.hidden.contains(full));
                 tab.status = Some(status);
+                tab.change_count.set(None);
                 ensure_focus(tab);
                 // This tab's, which needn't be the one in front.
                 let unhide = match unhide {
@@ -3547,10 +3744,17 @@ impl App {
                 .find(|commit| Some(&commit.sha) == head.as_ref())
                 .or(tab.commits.first())
                 .map(|commit| commit.sha.clone());
-            tab.selected = None;
+            // A tab behind another picks its commit too, and reads it once it is shown.
+            tab.selected = first;
+            tab.selected_ref = None;
+            tab.files_focused = false;
             tab.detail = None;
-            if let Some(first) = first.filter(|_| is_current) {
-                return Task::batch([stats, self.select(first)]);
+            tab.detail_error = None;
+            if let Some(running) = tab.detail_running.take() {
+                running.abort();
+            }
+            if tab.selected.is_some() && is_current {
+                return Task::batch([stats, self.load_selected(path)]);
             }
         }
         stats
@@ -3660,7 +3864,10 @@ impl App {
         let path = path.to_owned();
         Task::perform(
             async move {
-                let result = answer(queries::commit_stats(&path, &missing).await);
+                let result = answer(
+                    mergecraft_core::runner::in_background(queries::commit_stats(&path, &missing))
+                        .await,
+                );
                 (path, result)
             },
             |(path, result)| Message::StatsLoaded(path, result),
@@ -3668,21 +3875,104 @@ impl App {
     }
 
     fn select(&mut self, sha: String) -> Task<Message> {
-        let Some(tab) = self.current_mut() else {
+        match self.mark_selected(sha) {
+            Some(path) => self.load_selected(&path),
+            None => Task::none(),
+        }
+    }
+
+    /// Selecting with the keyboard: the row is marked at once, but the commit is read only
+    /// once the keys rest on it for a moment, so holding Down doesn't queue a read per row.
+    /// A commit read before is shown at once.
+    fn select_soon(&mut self, sha: String) -> Task<Message> {
+        let Some(path) = self.mark_selected(sha.clone()) else {
             return Task::none();
         };
-        tab.selected = Some(sha.clone());
+        if self
+            .tab_mut(&path)
+            .is_some_and(|tab| tab.details.get(&sha).is_some())
+        {
+            return self.load_selected(&path);
+        }
+        Task::perform(
+            async move {
+                tokio::time::sleep(SELECT_SETTLE).await;
+                (path, sha)
+            },
+            |(path, sha)| Message::SelectSettled(path, sha),
+        )
+    }
+
+    /// Marks a commit of the current tab as the selected one, and stops reading the one
+    /// selected before. Returns the tab's repository.
+    fn mark_selected(&mut self, sha: String) -> Option<String> {
+        let tab = self.current_mut()?;
+        tab.selected = Some(sha);
         tab.selected_ref = None;
         tab.files_focused = false;
         tab.detail_error = None;
-        let path = tab.path.clone();
-        Task::perform(
+        if let Some(running) = tab.detail_running.take() {
+            running.abort();
+        }
+        Some(tab.path.clone())
+    }
+
+    /// Reads the selected commit of the tab on `path`: from the cache when it was read
+    /// before, else from git, and meanwhile the diff of the file shown last, which the
+    /// commit most likely changed too (nothing is shown if it didn't).
+    fn load_selected(&mut self, path: &str) -> Task<Message> {
+        let Some(tab) = self.tab_mut(path) else {
+            return Task::none();
+        };
+        let Some(sha) = tab.selected.clone() else {
+            return Task::none();
+        };
+        if let Some(running) = tab.detail_running.take() {
+            running.abort();
+        }
+        if let Some(detail) = tab.details.get(&sha) {
+            return self.detail_loaded(path, &sha, Ok(detail));
+        }
+        // With a filter or search the listed parents can be rewritten ones: don't guess.
+        let guess = tab
+            .selected_file
+            .clone()
+            .filter(|_| {
+                tab.view == View::History
+                    && tab.compare.is_none()
+                    && tab.search.is_none()
+                    && tab.history_filter.is_none()
+            })
+            .and_then(|file| {
+                let commit = tab.commits.iter().find(|commit| commit.sha == sha)?;
+                Some(DiffRequest::Commit {
+                    sha: sha.clone(),
+                    base: Base::of(&commit.parents),
+                    path: file,
+                    orig: None,
+                })
+            });
+        let repo = path.to_owned();
+        let (task, handle) = Task::perform(
             async move {
-                let result = answer(queries::commit_detail(&path, &sha).await);
-                (path, sha, result)
+                let result = answer(queries::commit_detail(&repo, &sha).await);
+                (repo, sha, result)
             },
             |(path, sha, result)| Message::DetailLoaded(path, sha, result),
         )
+        .abortable();
+        tab.detail_running = Some(handle);
+        let guess = match guess {
+            Some(request) => {
+                let task = self.load_diff(path, PaneKey::Commit, request);
+                if let Some(pane) = self.pane_mut(path, PaneKey::Commit) {
+                    pane.speculative = true;
+                }
+                task
+            }
+            None => Task::none(),
+        };
+        Task::batch([task, guess])
     }
 
     fn detail_loaded(
@@ -3697,8 +3987,10 @@ impl App {
         if tab.selected.as_deref() != Some(sha) {
             return Task::none();
         }
+        tab.detail_running = None;
         match result {
             Ok(detail) => {
+                tab.details.insert(detail.sha.clone(), detail.clone());
                 let keep = tab
                     .selected_file
                     .as_ref()
@@ -3707,7 +3999,7 @@ impl App {
                 tab.selected_file =
                     keep.or_else(|| detail.files.first().map(|file| file.path.clone()));
                 tab.detail = Some(detail);
-                self.reload_commit_pane()
+                self.reload_commit_pane_for(path)
             }
             Err(error) => {
                 tab.detail = None;
@@ -3737,7 +4029,15 @@ impl App {
 
     /// Loads the diff shown under the history or in the stash view.
     fn reload_commit_pane(&mut self) -> Task<Message> {
-        let Some(tab) = self.current() else {
+        match self.current().map(|tab| tab.path.clone()) {
+            Some(repo) => self.reload_commit_pane_for(&repo),
+            None => Task::none(),
+        }
+    }
+
+    /// The same for the tab on `repo`, which need not be the one shown.
+    fn reload_commit_pane_for(&mut self, repo: &str) -> Task<Message> {
+        let Some(tab) = self.tab_mut(repo) else {
             return Task::none();
         };
         let request = if let Some(compare) = &tab.compare {
@@ -3761,15 +4061,16 @@ impl App {
                     .and_then(|path| detail.files.iter().find(|file| file.path == *path))?;
                 Some(DiffRequest::Commit {
                     sha: detail.sha.clone(),
+                    base: Base::of(&detail.parents),
                     path: file.path.clone(),
                     orig: file.orig_path.clone(),
                 })
             })
         };
         match request {
-            Some(request) => self.load_diff(PaneKey::Commit, request),
+            Some(request) => self.load_diff(repo, PaneKey::Commit, request),
             None => {
-                if let Some(tab) = self.current_mut() {
+                if let Some(tab) = self.tab_mut(repo) {
                     tab.commit_pane.clear();
                 }
                 Task::none()
@@ -3808,14 +4109,16 @@ impl App {
                     .find(|file| file.path == *path)
                     .cloned();
                 file.map(|file| DiffRequest::Working {
+                    untracked: !staged && file.status == "?",
                     path: file.path,
                     staged,
                     orig: if staged { file.orig_path } else { None },
                 })
             }
         };
+        let repo = tab.path.clone();
         match request {
-            Some(request) => self.load_diff(PaneKey::Changes, request),
+            Some(request) => self.load_diff(&repo, PaneKey::Changes, request),
             None => {
                 if let Some(tab) = self.current_mut() {
                     tab.changes_pane.clear();
@@ -3829,24 +4132,51 @@ impl App {
         Task::batch([self.reload_commit_pane(), self.reload_changes()])
     }
 
-    fn load_diff(&mut self, key: PaneKey, request: DiffRequest) -> Task<Message> {
+    fn load_diff(&mut self, repo: &str, key: PaneKey, request: DiffRequest) -> Task<Message> {
         let (context, ignore_ws) = (
             self.settings.diff.context,
             self.settings.diff.ignore_whitespace,
         );
-        let Some(repo) = self.current().map(|tab| tab.path.clone()) else {
+        let cache_key = request.cache_key(context, ignore_ws);
+        let cached = cache_key.as_ref().and_then(|cache_key| {
+            (key != PaneKey::Overlay)
+                .then(|| self.tab_mut(repo)?.diffs.get(cache_key))
+                .flatten()
+        });
+        let Some(pane) = self.pane_mut(repo, key) else {
             return Task::none();
         };
-        let Some(pane) = self.pane_mut(&repo, key) else {
-            return Task::none();
-        };
+        if cache_key.is_some() && pane.key == cache_key {
+            if pane.running.is_some() {
+                // Already on its way; it is wanted now, whatever it turns out to be.
+                pane.speculative = false;
+                return Task::none();
+            }
+            if pane.diff.is_some() && cached.is_none() {
+                return Task::none();
+            }
+        }
         pane.token += 1;
+        pane.stop();
+        pane.key = cache_key;
         pane.loading = pane.diff.is_none();
         let token = pane.token;
-        Task::perform(
+        if let Some(diff) = cached {
+            return self.diff_loaded(repo, key, token, Ok(Some(diff)));
+        }
+        let at = repo.to_owned();
+        let repo = repo.to_owned();
+        let (task, handle) = Task::perform(
             async move {
                 let result = match request {
-                    DiffRequest::Working { path, staged, orig } => {
+                    DiffRequest::Working {
+                        untracked: true,
+                        path,
+                        ..
+                    } => queries::untracked_file_diff(&repo, &path),
+                    DiffRequest::Working {
+                        path, staged, orig, ..
+                    } => {
                         queries::working_diff(
                             &repo,
                             &path,
@@ -3857,9 +4187,35 @@ impl App {
                         )
                         .await
                     }
-                    DiffRequest::Commit { sha, path, orig } => {
+                    DiffRequest::Commit {
+                        sha,
+                        base: Base::Lookup,
+                        path,
+                        orig,
+                    } => {
                         queries::commit_diff(
                             &repo,
+                            &sha,
+                            &path,
+                            orig.as_deref(),
+                            context,
+                            ignore_ws,
+                        )
+                        .await
+                    }
+                    DiffRequest::Commit {
+                        sha,
+                        base,
+                        path,
+                        orig,
+                    } => {
+                        let parent = match &base {
+                            Base::Parent(parent) => Some(parent.as_str()),
+                            _ => None,
+                        };
+                        queries::commit_diff_from(
+                            &repo,
+                            parent,
                             &sha,
                             &path,
                             orig.as_deref(),
@@ -3875,10 +4231,15 @@ impl App {
                         queries::stash_diff(&repo, &name, &path, context).await
                     }
                 };
-                (repo, answer(result))
+                (repo, answer(result.map(|diff| diff.map(Arc::new))))
             },
             move |(repo, result)| Message::DiffLoaded(repo, key, token, result),
         )
+        .abortable();
+        if let Some(pane) = self.pane_mut(&at, key) {
+            pane.running = Some(handle);
+        }
+        task
     }
 
     fn diff_loaded(
@@ -3886,7 +4247,7 @@ impl App {
         repo: &str,
         key: PaneKey,
         token: u64,
-        result: Answer<Option<FileDiff>>,
+        result: Answer<Option<Arc<FileDiff>>>,
     ) -> Task<Message> {
         let split = self.settings.diff.split;
         let mut failure = None;
@@ -3894,11 +4255,26 @@ impl App {
             return Task::none();
         };
         pane.loading = false;
+        pane.running = None;
+        let speculative = std::mem::take(&mut pane.speculative);
         let mut task = Task::none();
+        let mut keep = None;
         match result {
+            // A guess at a file the commit didn't change: the commit's own files follow.
+            Ok(None) if speculative => {
+                pane.key = None;
+                return Task::none();
+            }
             Ok(diff) => {
+                keep = pane.key.clone().zip(diff.clone());
                 // Same content keeps the line selection and scroll position.
-                if diff != pane.diff {
+                let same = match (&diff, &pane.diff) {
+                    (Some(new), Some(old)) => Arc::ptr_eq(new, old) || new == old,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if !same {
+                    pane.stats = diff.as_deref().map_or((0, 0), logic::diff_stats);
                     pane.diff = diff;
                     pane.selection.clear();
                     pane.anchor = None;
@@ -3914,6 +4290,11 @@ impl App {
                 pane.clear();
                 failure = Some(error);
             }
+        }
+        if let Some((cache_key, diff)) = keep.filter(|_| key != PaneKey::Overlay)
+            && let Some(tab) = self.tab_mut(repo)
+        {
+            tab.diffs.insert(cache_key, diff);
         }
         if let Some(error) = failure {
             self.toast(ToastKind::Error, "Could not load diff", Some(error));
@@ -4648,12 +5029,16 @@ impl App {
             .and_then(|commit| commit.file.clone());
         let request = DiffRequest::Commit {
             sha,
+            base: Base::Lookup,
             path: file
                 .as_ref()
                 .map_or_else(|| path.clone(), |file| file.path.clone()),
             orig: file.and_then(|file| file.orig_path),
         };
-        self.load_diff(PaneKey::Overlay, request)
+        let Some(repo) = self.current().map(|tab| tab.path.clone()) else {
+            return Task::none();
+        };
+        self.load_diff(&repo, PaneKey::Overlay, request)
     }
 
     fn open_conflict(&mut self, path: String) -> Task<Message> {
@@ -5073,7 +5458,7 @@ impl App {
         };
         let sha = commits[target].sha.clone();
         self.reveal(target);
-        self.select(sha)
+        self.select_soon(sha)
     }
 
     /// Up and Down move through the file list of the view that has one (Local Changes
@@ -5556,7 +5941,9 @@ mod tests {
     fn pane_with(lines: &str) -> DiffPane {
         let text = format!("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,9 +1,9 @@\n{lines}");
         DiffPane {
-            diff: mergecraft_core::parsers::parse_diff(text.as_bytes()).pop(),
+            diff: mergecraft_core::parsers::parse_diff(text.as_bytes())
+                .pop()
+                .map(Arc::new),
             ..DiffPane::default()
         }
     }
@@ -5596,6 +5983,21 @@ mod tests {
             ..Status::default()
         });
         tab
+    }
+
+    #[test]
+    fn the_sidebar_tree_is_made_again_only_when_it_changed() {
+        let tab = tab_with(&["a"], &["a", "b"]);
+        assert_eq!(tab.change_count(), 2);
+        let names = ["feature/one", "feature/two", "main"];
+        let mut collapsed = HashSet::new();
+        let first = tab.ref_tree("b", &names, &collapsed);
+        assert!(Arc::ptr_eq(&first, &tab.ref_tree("b", &names, &collapsed)));
+        assert_eq!(first.len(), 4, "a folder and three branches");
+        collapsed.insert("b/feature".to_owned());
+        let folded = tab.ref_tree("b", &names, &collapsed);
+        assert_eq!(folded.len(), 2, "the folder and main");
+        assert_eq!(tab.ref_tree("b", &names[..2], &collapsed).len(), 1);
     }
 
     #[test]
