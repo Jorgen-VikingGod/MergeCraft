@@ -166,6 +166,10 @@ pub fn commit(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
         placeholder(ui, look, "Loading…");
         return;
     };
+    if tab.selected.as_deref() != Some(detail.sha.as_str()) {
+        // Another commit is on its way: the one still shown is dimmed until it arrives.
+        ui.multiply_opacity(0.55);
+    }
     let empty = if detail.files.is_empty() {
         tr("This commit has no file changes")
     } else {

@@ -1112,9 +1112,90 @@ pub fn graph_offset(offset: f32, content: f32, shown: f32) -> f32 {
     offset.clamp(0.0, (content - shown).max(0.0))
 }
 
+/// Lines added and removed in a diff.
+pub fn diff_stats(diff: &mergecraft_core::model::FileDiff) -> (usize, usize) {
+    let lines = diff.hunks.iter().flat_map(|hunk| &hunk.lines);
+    lines.fold((0, 0), |(added, removed), line| match line.t {
+        '+' => (added + 1, removed),
+        '-' => (added, removed + 1),
+        _ => (added, removed),
+    })
+}
+
+/// Things already read from git, kept so that showing them again starts no process: the
+/// `capacity` used last are kept, the one used longest ago goes first.
+#[derive(Debug, Clone)]
+pub struct Lru<K, V> {
+    capacity: usize,
+    entries: std::collections::HashMap<K, (V, u64)>,
+    clock: u64,
+}
+
+impl<K: std::hash::Hash + Eq + Clone, V: Clone> Lru<K, V> {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: std::collections::HashMap::new(),
+            clock: 0,
+        }
+    }
+
+    pub fn get(&mut self, key: &K) -> Option<V> {
+        self.clock += 1;
+        let clock = self.clock;
+        self.entries.get_mut(key).map(|(value, used)| {
+            *used = clock;
+            value.clone()
+        })
+    }
+
+    pub fn insert(&mut self, key: K, value: V) {
+        self.clock += 1;
+        if self.entries.len() >= self.capacity && !self.entries.contains_key(&key) {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(key, (value, self.clock));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cache_drops_what_was_used_longest_ago() {
+        let mut cache = Lru::new(2);
+        cache.insert("a", 1);
+        cache.insert("b", 2);
+        assert_eq!(cache.get(&"a"), Some(1));
+        cache.insert("c", 3);
+        assert_eq!(cache.get(&"b"), None, "b was used longest ago");
+        assert_eq!(cache.get(&"a"), Some(1));
+        assert_eq!(cache.get(&"c"), Some(3));
+        cache.insert("c", 4);
+        assert_eq!((cache.len(), cache.get(&"c")), (2, Some(4)));
+        cache.clear();
+        assert!(cache.is_empty());
+    }
 
     #[test]
     fn the_ref_filter_ignores_case() {
