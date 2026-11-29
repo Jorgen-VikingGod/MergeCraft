@@ -530,6 +530,102 @@ async fn a_refresh_starts_few_git_processes() {
 }
 
 #[tokio::test]
+async fn clicking_a_commit_starts_few_git_processes() {
+    let f = Fixture::with_history();
+    let sha = f.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let parent = f.git(&["rev-parse", "HEAD~1"]).trim().to_owned();
+    let (_, spawns) = runner::count_spawns(async {
+        let detail = queries::commit_detail(&f.repo, &sha).await.unwrap();
+        assert_eq!(detail.parents, std::slice::from_ref(&parent));
+        let file = &detail.files[0];
+        queries::commit_diff_from(&f.repo, Some(&parent), &sha, &file.path, None, 3, false)
+            .await
+            .unwrap()
+            .unwrap();
+    })
+    .await;
+    // One for the commit with its files and signature, one for the diff.
+    assert_eq!(spawns, 2, "{spawns} git processes for one commit");
+}
+
+#[tokio::test]
+async fn a_merge_lists_its_files_against_the_first_parent() {
+    let f = Fixture::with_history();
+    f.git(&["checkout", "-q", "-b", "side"]);
+    f.commit("b.txt", "side\n", "side");
+    f.git(&["checkout", "-q", "main"]);
+    f.commit("c.txt", "main\n", "main");
+    f.git(&["merge", "-q", "--no-edit", "side"]);
+    let detail = queries::commit_detail(&f.repo, "HEAD").await.unwrap();
+    assert_eq!(detail.parents.len(), 2);
+    let paths: Vec<&str> = detail.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["b.txt"]);
+    let diff = queries::commit_diff_from(
+        &f.repo,
+        Some(&detail.parents[0]),
+        &detail.sha,
+        "b.txt",
+        None,
+        3,
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(diff.hunks[0].lines[0].text, "side");
+}
+
+#[tokio::test]
+async fn a_root_commit_and_a_rename_are_read_in_one_go() {
+    let f = Fixture::with_history();
+    // A user's config must not hide what a root commit added.
+    f.git(&["config", "log.showRoot", "false"]);
+    let root = f
+        .git(&["rev-list", "--max-parents=0", "HEAD"])
+        .trim()
+        .to_owned();
+    let detail = queries::commit_detail(&f.repo, &root).await.unwrap();
+    assert!(detail.parents.is_empty());
+    assert_eq!(detail.files[0].status, "A");
+    let diff = queries::commit_diff_from(&f.repo, None, &root, "a.txt", None, 3, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(diff.hunks[0].lines.len(), 3);
+    f.git(&["mv", "a.txt", "renamed.txt"]);
+    f.git(&["commit", "-q", "-m", "rename"]);
+    let renamed = queries::commit_detail(&f.repo, "HEAD").await.unwrap();
+    assert_eq!(renamed.files[0].status, "R");
+    assert_eq!(renamed.files[0].orig_path.as_deref(), Some("a.txt"));
+    assert_eq!(renamed.files[0].path, "renamed.txt");
+    let empty = f.git(&["commit", "-q", "--allow-empty", "-m", "nothing"]);
+    assert!(empty.is_empty());
+    assert!(
+        queries::commit_detail(&f.repo, "HEAD")
+            .await
+            .unwrap()
+            .files
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_untracked_file_is_read_from_disk() {
+    let f = Fixture::with_history();
+    f.write("new.txt", "hello\n");
+    let (diff, spawns) =
+        runner::count_spawns(async { queries::untracked_file_diff(&f.repo, "new.txt") }).await;
+    assert_eq!(spawns, 0);
+    assert_eq!(diff.unwrap().unwrap().hunks[0].lines[0].text, "hello");
+    let through_git = queries::working_diff(&f.repo, "new.txt", false, 3, false, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(through_git.hunks[0].lines[0].text, "hello");
+    assert!(queries::untracked_file_diff(&f.repo, "../outside.txt").is_err());
+}
+
+#[tokio::test]
 async fn the_only_worktree_is_described_as_git_would() {
     let as_git_says = |f: &Fixture| {
         let mut trees = parsers::parse_worktrees(&f.git(&["worktree", "list", "--porcelain"]));

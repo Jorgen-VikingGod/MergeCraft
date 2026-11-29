@@ -6,9 +6,7 @@ use std::sync::{LazyLock, Mutex as StdMutex};
 
 use crate::graph::Layout;
 use crate::model::*;
-use crate::parsers::{
-    self, DETAIL_FORMAT, LOG_FORMAT, REF_FORMAT, REFLOG_FORMAT, RS, STASH_FORMAT,
-};
+use crate::parsers::{self, LOG_FORMAT, REF_FORMAT, REFLOG_FORMAT, RS, SHOW_FORMAT, STASH_FORMAT};
 use crate::runner::{GitError, Options, git, git_unchecked, run, run_unchecked};
 use crate::{Error, Result, check_ref, paths};
 
@@ -379,14 +377,22 @@ pub async fn has_head(repo: &str) -> Result<bool> {
     )
 }
 
-/// The id of the empty tree in this repository's hash format.
+/// The id of the empty tree in this repository's hash format. Asked once per repository.
 pub async fn empty_tree(repo: &str) -> Result<String> {
+    static KNOWN: LazyLock<StdMutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+    if let Some(known) = KNOWN.lock().ok().and_then(|known| known.get(repo).cloned()) {
+        return Ok(known);
+    }
     let options = Options {
         stdin: Some(b""),
         ..Options::default()
     };
     let result = run(repo, &["hash-object", "-t", "tree", "--stdin"], options).await?;
-    Ok(result.out().trim().to_owned())
+    let tree = result.out().trim().to_owned();
+    if let Ok(mut known) = KNOWN.lock() {
+        known.insert(repo.to_owned(), tree.clone());
+    }
+    Ok(tree)
 }
 
 fn read_trimmed(path: &Path) -> String {
@@ -666,49 +672,28 @@ async fn place_stashes(repo: &str, commits: &mut Vec<Commit>) -> Result<()> {
     Ok(())
 }
 
+/// One commit with its files and signature, in one git process. A merge lists what it changed
+/// against its first parent; only a signed commit makes git start gpg or ssh-keygen.
 pub async fn commit_detail(repo: &str, sha: &str) -> Result<CommitDetail> {
     let result = git(
         repo,
         &[
             "show",
-            "-s",
+            "-z",
+            "--root",
+            "--no-show-signature",
             "--decorate=full",
-            DETAIL_FORMAT,
+            "--diff-merges=first-parent",
+            "--name-status",
+            "-M",
+            SHOW_FORMAT,
             check_ref(sha)?,
             "--",
         ],
     )
     .await?;
-    let mut detail = parsers::parse_commit_detail(&result.out())
-        .ok_or_else(|| Error::Invalid(format!("Could not read commit {sha}")))?;
-    detail.files = commit_files(repo, &detail.sha, &detail.parents).await?;
-    // Only a signed commit makes git start gpg or ssh-keygen here.
-    let signature = git_unchecked(
-        repo,
-        &["log", "-1", "--format=%G?%x1f%GS%x1f%GK", &detail.sha, "--"],
-    )
-    .await?;
-    if signature.code == 0 {
-        detail.signature = parsers::parse_signature(&signature.out());
-    }
-    Ok(detail)
-}
-
-async fn base_or_empty(repo: &str, base: Option<&String>) -> Result<String> {
-    match base {
-        Some(base) => Ok(base.clone()),
-        None => empty_tree(repo).await,
-    }
-}
-
-pub async fn commit_files(repo: &str, sha: &str, parents: &[String]) -> Result<Vec<FileChange>> {
-    let base = base_or_empty(repo, parents.first()).await?;
-    let result = git(
-        repo,
-        &["diff", "--name-status", "-z", "-M", &base, sha, "--"],
-    )
-    .await?;
-    Ok(parsers::parse_name_status(&result.out()))
+    parsers::parse_commit_show(&result.out())
+        .ok_or_else(|| Error::Invalid(format!("Could not read commit {sha}")))
 }
 
 fn diff_flags(context: i64, ignore_whitespace: bool) -> Vec<String> {
@@ -728,6 +713,7 @@ async fn diff_one(repo: &str, args: &[&str]) -> Result<Option<FileDiff>> {
     Ok(parsers::parse_diff(&result.stdout).into_iter().next())
 }
 
+/// The diff of one file in a commit, against its first parent; looks the parent up first.
 pub async fn commit_diff(
     repo: &str,
     sha: &str,
@@ -739,11 +725,30 @@ pub async fn commit_diff(
     let detail = git(repo, &["rev-list", "--parents", "-n", "1", check_ref(sha)?]).await?;
     let text = detail.out();
     let parts: Vec<&str> = text.split_whitespace().collect();
-    let base = base_or_empty(repo, parts.get(1).map(|p| (*p).to_owned()).as_ref()).await?;
+    let sha = parts.first().copied().unwrap_or("");
+    let base = parts.get(1).copied();
+    commit_diff_from(repo, base, sha, path, orig_path, context, ignore_whitespace).await
+}
+
+/// The diff of one file in a commit against `base`, its first parent (`None` for a root
+/// commit), when the caller knows it already: one git process.
+pub async fn commit_diff_from(
+    repo: &str,
+    base: Option<&str>,
+    sha: &str,
+    path: &str,
+    orig_path: Option<&str>,
+    context: i64,
+    ignore_whitespace: bool,
+) -> Result<Option<FileDiff>> {
+    let base = match base {
+        Some(base) => check_ref(base)?.to_owned(),
+        None => empty_tree(repo).await?,
+    };
     let flags = diff_flags(context, ignore_whitespace);
     let mut args = vec!["diff"];
     args.extend(flags.iter().map(String::as_str));
-    args.extend([base.as_str(), parts.first().copied().unwrap_or(""), "--"]);
+    args.extend([base.as_str(), check_ref(sha)?, "--"]);
     args.extend(orig_path.filter(|p| !p.is_empty()));
     args.push(path);
     diff_one(repo, &args).await
@@ -951,16 +956,6 @@ pub async fn working_diff(
     ignore_whitespace: bool,
     orig_path: Option<&str>,
 ) -> Result<Option<FileDiff>> {
-    if !staged {
-        let tracked = git_unchecked(repo, &["ls-files", "--error-unmatch", "--", path]).await?;
-        if tracked.code != 0 {
-            let file = Path::new(repo).join(path);
-            if file.is_file() {
-                return Ok(Some(parsers::untracked_diff(path, &std::fs::read(file)?)));
-            }
-            return Ok(None);
-        }
-    }
     let flags = diff_flags(context, ignore_whitespace);
     let mut args = vec!["diff"];
     args.extend(flags.iter().map(String::as_str));
@@ -970,7 +965,26 @@ pub async fn working_diff(
     args.push("--");
     args.extend(orig_path.filter(|p| !p.is_empty()));
     args.push(path);
-    diff_one(repo, &args).await
+    let diff = diff_one(repo, &args).await?;
+    if staged || diff.is_some() {
+        return Ok(diff);
+    }
+    // Nothing to compare in the index: an untracked file, shown as all new.
+    let tracked = git_unchecked(repo, &["ls-files", "--error-unmatch", "--", path]).await?;
+    if tracked.code == 0 {
+        return Ok(None);
+    }
+    untracked_file_diff(repo, path)
+}
+
+/// An untracked file shown as all new, read from disk without starting git.
+pub fn untracked_file_diff(repo: &str, path: &str) -> Result<Option<FileDiff>> {
+    let file = paths::inside(repo, path)
+        .ok_or_else(|| Error::Invalid(format!("Path escapes repository: {path}")))?;
+    if file.is_file() {
+        return Ok(Some(parsers::untracked_diff(path, &std::fs::read(file)?)));
+    }
+    Ok(None)
 }
 
 /// Runs git only when `wanted`; every git started costs, most of all on Windows.

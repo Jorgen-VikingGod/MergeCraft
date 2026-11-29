@@ -2098,14 +2098,8 @@ pub async fn open_diff_tool(
     Ok(ok(&run(repo, &args, Options::slow()).await?))
 }
 
-/// The id of the empty tree in this repository's hash.
 async fn empty_tree(repo: &str) -> Result<String> {
-    let options = Options {
-        stdin: Some(b""),
-        ..Options::default()
-    };
-    let result = run(repo, &["hash-object", "-t", "tree", "--stdin"], options).await?;
-    Ok(result.out().trim().to_owned())
+    queries::empty_tree(repo).await
 }
 
 /// Resolves a conflicted file in an external merge tool, and returns once the tool is closed.
