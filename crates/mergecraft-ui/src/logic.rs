@@ -1199,6 +1199,8 @@ mod tests {
     fn a_change_seen_before_a_refresh_started_is_read_by_it() {
         let mut refreshes = Refreshes::default();
         let before = std::time::Instant::now();
+        // Windows' clock can give both the same instant, which doesn't count as before.
+        std::thread::sleep(std::time::Duration::from_millis(2));
         assert!(!refreshes.covers(Scope::Status, before));
         let (_, id) = refreshes.request(Scope::Status).unwrap();
         assert!(refreshes.covers(Scope::Status, before));
