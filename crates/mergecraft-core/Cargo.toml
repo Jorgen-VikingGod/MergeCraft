@@ -9,7 +9,7 @@ authors.workspace = true
 
 [dependencies]
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to the same commit of https://github.com/storytold/craft-libs 
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "e9da0dfb37ab5e35c4c6f35949b36f09b8dcfcf9" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
 dirs = "6"
 dunce = "1"
 # Only for reading .gitignore rules in the watcher; git itself is always the CLI.
