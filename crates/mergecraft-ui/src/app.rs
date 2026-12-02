@@ -4756,19 +4756,36 @@ impl App {
             >,
         >;
         // Progress lines come first, then the result; dropping the stream kills the process.
+        enum Stage {
+            Running(Work, tokio::sync::mpsc::UnboundedReceiver<String>),
+            /// The command has ended: the lines it left, then its result.
+            Ending(std::collections::VecDeque<Message>),
+        }
         let task = Task::stream(futures::stream::unfold(
-            Some((work as Work, lines)),
-            move |state| async move {
-                let (mut work, mut lines) = state?;
-                // Lines first: a quick command can end with lines still waiting, which would
-                // be lost once the result is out.
+            Stage::Running(work as Work, lines),
+            move |stage| async move {
+                let (mut work, mut lines) = match stage {
+                    Stage::Running(work, lines) => (work, lines),
+                    Stage::Ending(mut left) => {
+                        let next = left.pop_front()?;
+                        return Some((next, Stage::Ending(left)));
+                    }
+                };
                 tokio::select! {
                     biased;
                     Some(line) = lines.recv() => {
-                        Some((Message::Progress(id, line), Some((work, lines))))
+                        Some((Message::Progress(id, line), Stage::Running(work, lines)))
                     }
                     (repo, command, result) = &mut work => {
-                        Some((Message::Done(repo, id, command, answer(result)), None))
+                        // A quick command can end in the same poll that wrote its last lines:
+                        // they are still waiting, and come before the result.
+                        let mut left = std::collections::VecDeque::new();
+                        while let Ok(line) = lines.try_recv() {
+                            left.push_back(Message::Progress(id, line));
+                        }
+                        left.push_back(Message::Done(repo, id, command, answer(result)));
+                        let first = left.pop_front()?;
+                        Some((first, Stage::Ending(left)))
                     }
                 }
             },
