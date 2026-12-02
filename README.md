@@ -91,7 +91,8 @@ Craft apps.
 - **Commit and amend**, with commit templates. Options: sign-off, skip hooks, co-authors
   (`Co-authored-by`) and push after committing; amending a commit that is already pushed asks first.
 - **Stashes**: create (including untracked files, only the staged changes, only the untracked files, or
-  just a hunk or some lines), browse, rename, apply, pop, drop, or take a single file back.
+  just a hunk or some lines), browse, rename, apply, pop, drop, take a single file back, or turn one into
+  a branch that starts where the stash was made.
 - **Discarded changes are kept** for 30 days (*Repository › Recover discarded changes*), and can be put
   back without overwriting what changed since.
 - **Patches**: save a commit, the commits from one up to HEAD, or the local changes as a patch; apply a
@@ -117,6 +118,11 @@ Craft apps.
 - **Clean up branches** (*Repository › Clean up branches…*): merged, squash- or rebase-merged, and those
   whose upstream is gone, reviewed in a list; optionally their remote branches too; undoable.
 - **Shallow and partial clones** can fetch more history or what they left out.
+- **Git flow** (*Repository › Git flow*): set it up with its branch names and prefixes, then start and
+  finish features, releases and hotfixes. Finishing merges, tags releases and hotfixes, and deletes the
+  branch; after a conflict, finishing again goes on where it stopped.
+- **Links to the remote's website** for commits, branches, tags and remotes on GitHub, GitLab, Bitbucket,
+  Azure DevOps and Gitea/Forgejo: open them in the browser or copy the link.
 
 </details>
 
@@ -150,11 +156,13 @@ Craft apps.
   blobless, or only some folders (sparse). **Init** with a first branch name, a `.gitignore` for a
   language, a README and a first commit.
 - **Worktrees** in the sidebar with their branch: add (also from a commit or branch menu), open in a new
-  tab, lock with a reason, unlock, remove, prune.
-- **Submodules**: add, update one or all, remove.
+  tab, lock with a reason, unlock, remove (and delete its branch when
+  it is merged), prune.
+- **Submodules**: add, update one or all, change a submodule's URL, remove.
 - **Sparse checkout** (*Repository › Sparse checkout…*): check out only some folders or patterns.
 - **Git LFS** (*Repository › Git LFS*, when git-lfs is installed): set it up, store files by pattern
-  (optionally lockable), download the LFS files, and lock or unlock files, with a list of every lock on
+  (optionally lockable), download all LFS files or a single one, prune local copies nothing needs any
+  more, and lock or unlock files, with a list of every lock on
   the server. A checkout that needs LFS is refused while git-lfs is missing, instead of leaving
   placeholder files.
 - **Maintenance** (*Repository › Maintenance…*): gc, the commit-graph, and fetch with prune.
@@ -171,6 +179,10 @@ Craft apps.
 - **External diff and merge tools**: MergeCraft finds the ones git can start (KDiff3, Beyond Compare, Meld,
   P4Merge, WinMerge, VS Code… and any set up as `difftool.<name>.cmd`) and opens a file's change or a
   conflict in them from its menu.
+- **Your editor and terminal** (*Settings › External tools*): open a file or the repository in your
+  editor, or a terminal in the repository, from the menus or with a key.
+- **Command palette** (F1 or Ctrl/⌘ + Shift + P): type part of a command's name to find and run any
+  command of the menu bar.
 - **Light and dark** theme that follows the system, zoom, keyboard shortcuts, and a menu bar with the
   shortcut beside each command.
 - **Languages**: English, German, French and Spanish (*View › Language*, or the system's language).
@@ -279,6 +291,9 @@ in `config.toml` and shown in the menus.
 | Ctrl/⌘ + + / − / 0 | Zoom |
 | F5 or Ctrl/⌘ + R | Refresh repository |
 | F11 | Full screen |
+| F1 or Ctrl/⌘ + Shift + P | Find a command (command palette) |
+| Ctrl/⌘ + Shift + T | Open a terminal in the repository |
+| Ctrl/⌘ + Shift + E | Open the repository in the editor |
 | Ctrl/⌘ + Q | Quit |
 | F10 or Alt | Go to the menu bar (Alt + a letter opens that menu) |
 | ↑ ↓ PgUp PgDn | Move through commits, or through the files of the list you clicked last |
