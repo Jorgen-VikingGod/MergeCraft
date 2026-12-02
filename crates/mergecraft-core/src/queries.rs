@@ -1201,6 +1201,34 @@ const LFS_TRACKED_ATTRIBUTE_FILES: [&str; 5] = [
     ":(glob)**/.gitattributes",
 ];
 
+/// The URL `.gitmodules` gives the submodule at `path`; `None` when no entry names that path.
+/// A submodule's name and path usually agree, but needn't: the entry is found by its path.
+pub async fn submodule_url(repo: &str, path: &str) -> Result<Option<String>> {
+    let listed = git_unchecked(
+        repo,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "-z",
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ],
+    )
+    .await?;
+    let name = listed.out().split('\0').find_map(|entry| {
+        let (key, value) = entry.split_once('\n')?;
+        let name = key.strip_prefix("submodule.")?.strip_suffix(".path")?;
+        (value == path).then(|| name.to_owned())
+    });
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let key = format!("submodule.{name}.url");
+    let url = git_unchecked(repo, &["config", "-f", ".gitmodules", "--get", &key]).await?;
+    Ok((url.code == 0).then(|| url.out().trim().to_owned()))
+}
+
 /// Git LFS in this repository: whether it is set up here and the patterns it tracks; `None`
 /// when git-lfs isn't installed. Only reads: `git lfs track` would install LFS's hooks.
 pub async fn lfs(repo: &str) -> Result<Option<Lfs>> {

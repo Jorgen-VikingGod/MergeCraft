@@ -57,6 +57,11 @@ pub enum Command {
         id: String,
         path: String,
     },
+    /// A branch at the stash's own commit, with the stash applied there and dropped.
+    StashBranch {
+        id: String,
+        name: String,
+    },
     WorktreeAdd {
         path: String,
         start: Option<String>,
@@ -65,6 +70,8 @@ pub enum Command {
     WorktreeRemove {
         path: String,
         force: bool,
+        /// The branch that was checked out there, deleted afterwards when it is merged.
+        branch: Option<String>,
     },
     WorktreePrune,
     Maintenance {
@@ -234,6 +241,10 @@ pub enum Command {
     SubmoduleRemove {
         path: String,
     },
+    SubmoduleSetUrl {
+        path: String,
+        url: String,
+    },
     LfsInstall,
     LfsTrack {
         patterns: Vec<String>,
@@ -243,6 +254,11 @@ pub enum Command {
         pattern: String,
     },
     LfsPull,
+    /// Downloads one file's LFS content in place of its pointer.
+    LfsPullFile {
+        path: String,
+    },
+    LfsPrune,
     LfsLock {
         path: String,
     },
@@ -385,6 +401,7 @@ impl Command {
             Self::StashUntracked { .. } => "Stashing".into(),
             Self::StashRename { .. } => "Renaming stash".into(),
             Self::StashFile { .. } => "Taking the file from the stash".into(),
+            Self::StashBranch { .. } => "Making a branch from the stash".into(),
             Self::WorktreeAdd { .. } => "Adding worktree".into(),
             Self::WorktreeRemove { .. } => "Removing worktree".into(),
             Self::WorktreePrune => "Pruning worktrees".into(),
@@ -437,9 +454,12 @@ impl Command {
             Self::SubmoduleAdd { .. } => "Adding submodule".into(),
             Self::SubmoduleUpdate { path } => trf("Updating {path}", &[("path", path)]),
             Self::SubmoduleRemove { .. } => "Removing submodule".into(),
+            Self::SubmoduleSetUrl { .. } => "Changing the submodule's URL".into(),
             Self::LfsInstall => "Setting up Git LFS".into(),
             Self::LfsTrack { .. } | Self::LfsUntrack { .. } => "Changing what LFS stores".into(),
             Self::LfsPull => "Downloading LFS files".into(),
+            Self::LfsPullFile { path } => trf("Downloading {path}", &[("path", path)]),
+            Self::LfsPrune => "Deleting LFS copies nothing needs".into(),
             Self::LfsLock { path } => trf("Locking {path}", &[("path", path)]),
             Self::LfsUnlock { path, .. } => trf("Unlocking {path}", &[("path", path)]),
             Self::Stage { .. } => "Staging".into(),
@@ -483,6 +503,13 @@ impl Command {
             Self::StashPush { paths: Some(_), .. } => "Files stashed".into(),
             Self::StashPush { .. } => "Changes stashed".into(),
             Self::WorktreeAdd { path, .. } => trf("Added worktree {path}", &[("path", path)]),
+            Self::WorktreeRemove {
+                branch: Some(branch),
+                ..
+            } => trf(
+                "Worktree and its branch {branch} removed",
+                &[("branch", branch)],
+            ),
             Self::WorktreeRemove { .. } => "Worktree removed".into(),
             Self::WorktreePrune => "Stale worktrees pruned".into(),
             Self::Maintenance { .. } => "Repository tidied up".into(),
@@ -493,6 +520,10 @@ impl Command {
             Self::StashUntracked { .. } => "Untracked files stashed".into(),
             Self::StashRename { .. } => "Stash renamed".into(),
             Self::StashFile { path, .. } => trf("{path} taken from the stash", &[("path", path)]),
+            Self::StashBranch { name, .. } => trf(
+                "Checked out {name} with the stash applied",
+                &[("name", name)],
+            ),
             Self::CreateBranch { name, .. } => trf("Created {name}", &[("name", name)]),
             Self::DeleteBranches { names, .. } => trf(
                 "Deleted {branches}",
@@ -544,6 +575,10 @@ impl Command {
                 &[("path", path)],
             ),
             Self::SubmoduleUpdate { path } => trf("{path} updated", &[("path", path)]),
+            Self::SubmoduleSetUrl { path, .. } => trf(
+                "The URL of {path} is changed; commit .gitmodules to keep it",
+                &[("path", path)],
+            ),
             Self::SubmoduleRemove { path } => trf(
                 "Removed submodule {path}; commit to keep it that way",
                 &[("path", path)],
@@ -564,6 +599,8 @@ impl Command {
                 &[("pattern", pattern)],
             ),
             Self::LfsPull => "LFS files downloaded".into(),
+            Self::LfsPullFile { path } => trf("{path} downloaded", &[("path", path)]),
+            Self::LfsPrune => "Unneeded LFS copies deleted".into(),
             Self::LfsLock { path } => trf("{path} is locked for you", &[("path", path)]),
             Self::LfsUnlock { path, .. } => trf("{path} is unlocked", &[("path", path)]),
             Self::ForcePushOver { .. } => "Push complete".into(),
@@ -654,6 +691,7 @@ impl Command {
                 | Self::FetchMore { .. }
                 | Self::ForcePushOver { .. }
                 | Self::LfsPull
+                | Self::LfsPullFile { .. }
         )
     }
 
@@ -758,12 +796,24 @@ impl Command {
             }
             Self::StashRename { id, message } => ops::stash_rename(repo, &id, &message).await,
             Self::StashFile { id, path } => ops::stash_restore_file(repo, &id, &path).await,
+            Self::StashBranch { id, name } => ops::stash_branch(repo, &id, &name).await,
             Self::WorktreeAdd {
                 path,
                 start,
                 new_branch,
             } => ops::worktree_add(repo, &path, start.as_deref(), new_branch.as_deref()).await,
-            Self::WorktreeRemove { path, force } => ops::worktree_remove(repo, &path, force).await,
+            Self::WorktreeRemove {
+                path,
+                force,
+                branch,
+            } => {
+                let result = ops::worktree_remove(repo, &path, force).await?;
+                match branch {
+                    // Not forced: a branch with commits merged nowhere stays, and git says so.
+                    Some(branch) => ops::delete_branch(repo, &branch, false).await,
+                    None => Ok(result),
+                }
+            }
             Self::WorktreePrune => ops::worktree_prune(repo).await,
             Self::Maintenance { gc, graph, prune } => {
                 ops::maintenance(repo, gc, graph, prune, report).await
@@ -942,12 +992,15 @@ impl Command {
             Self::SubmoduleAdd { url, path } => ops::submodule_add(repo, &url, &path, report).await,
             Self::SubmoduleUpdate { path } => ops::submodule_update(repo, &path, report).await,
             Self::SubmoduleRemove { path } => ops::submodule_remove(repo, &path).await,
+            Self::SubmoduleSetUrl { path, url } => ops::submodule_set_url(repo, &path, &url).await,
             Self::LfsInstall => ops::lfs_install(repo).await,
             Self::LfsTrack { patterns, lockable } => {
                 ops::lfs_track(repo, &patterns, lockable).await
             }
             Self::LfsUntrack { pattern } => ops::lfs_untrack(repo, &pattern).await,
             Self::LfsPull => ops::lfs_pull(repo, report).await,
+            Self::LfsPullFile { path } => ops::lfs_pull_file(repo, &path, report).await,
+            Self::LfsPrune => ops::lfs_prune(repo, report).await,
             Self::LfsLock { path } => ops::lfs_lock(repo, &path).await,
             Self::LfsUnlock { path, id, force } => {
                 ops::lfs_unlock(repo, &path, id.as_deref(), force).await

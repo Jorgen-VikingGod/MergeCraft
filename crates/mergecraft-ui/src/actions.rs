@@ -22,6 +22,8 @@ pub enum Action {
     StashFiles(Vec<String>),
     DropStash(String),
     RenameStash(String),
+    /// `git stash branch`: by the stash's commit.
+    StashBranch(String),
     /// Adds a working tree; `start` is the branch or commit it begins at.
     AddWorktree(Option<String>),
     RemoveWorktree(String),
@@ -54,6 +56,10 @@ pub enum Action {
     Maintenance,
     LockWorktree(String),
     RemoveSubmodule(String),
+    /// Asks for a new URL of the submodule at this path, once its current one is read.
+    SubmoduleSetUrl(String),
+    SubmoduleUrlLoaded(String, Result<Option<String>, String>),
+    LfsPrune,
     /// Asks for patterns for LFS to store, with this one filled in.
     LfsTrack(String),
     LfsUntrack(String),
@@ -438,6 +444,23 @@ impl App {
                     .field(Field::text("message", "Message", &stash.message).required()),
                 )
             }
+            Action::StashBranch(id) => {
+                let Some(stash) = tab.refs.stashes.iter().find(|stash| stash.name == id || stash.sha == id) else {
+                    return Task::none();
+                };
+                let id = stash.sha.clone();
+                self.ask(
+                    Form::new("New branch from stash", "Create branch", move |values: &Values| {
+                        let name = values.text("name").split_whitespace().collect::<Vec<_>>().join("-");
+                        run(Command::StashBranch { id: id.clone(), name })
+                    })
+                    .message(&trf(
+                        "Checks out a new branch at the commit “{message}” was made on, applies the stash there and drops it. On that commit it applies without conflicts.",
+                        &[("message", &stash.message)],
+                    ))
+                    .field(Field::text("name", "Branch name", "").required().hint("feature/my-change")),
+                )
+            }
             Action::AddWorktree(start) => {
                 let parent = std::path::Path::new(&tab.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
                 let suggested = join_path(&parent, &format!("{}-worktree", tab.name));
@@ -466,13 +489,28 @@ impl App {
                 .field(Field::text("branch", "New branch", "").hint(&hint));
                 self.ask(form)
             }
-            Action::RemoveWorktree(path) => self.ask(Form::confirm(
-                "Remove worktree",
-                &trf("Delete the working folder “{path}”? Uncommitted changes in it are lost.", &[("path", &path)]),
-                "Remove",
-                true,
-                run(Command::WorktreeRemove { path, force: true }),
-            )),
+            Action::RemoveWorktree(path) => {
+                let branch = tab.refs.worktrees.iter().find(|tree| tree.path == path).and_then(|tree| tree.branch.clone());
+                let target = path.clone();
+                let kept = branch.clone();
+                let mut form = Form::new("Remove worktree", "Remove", move |values: &Values| {
+                    run(Command::WorktreeRemove {
+                        path: target.clone(),
+                        force: true,
+                        branch: kept.clone().filter(|_| values.check("branch")),
+                    })
+                })
+                .message(&trf("Delete the working folder “{path}”? Uncommitted changes in it are lost.", &[("path", &path)]))
+                .danger();
+                if let Some(branch) = branch {
+                    form = form.field(Field::check(
+                        "branch",
+                        &trf("Also delete the branch {branch} (only if it is merged)", &[("branch", &branch)]),
+                        false,
+                    ));
+                }
+                self.ask(form)
+            }
             Action::NewBranch { start, label } => {
                 let based = label.or_else(|| start.as_deref().map(|sha| short_sha(sha).to_owned())).unwrap_or(head);
                 let form = Form::new("New branch", "Create branch", move |values: &Values| {
@@ -689,6 +727,40 @@ impl App {
                 "Remove",
                 true,
                 run(Command::SubmoduleRemove { path }),
+            )),
+            Action::SubmoduleSetUrl(path) => {
+                let repo = tab.path.clone();
+                Task::perform(
+                    async move {
+                        let url = queries::submodule_url(&repo, &path).await.map_err(|error| error.to_string());
+                        (path, url)
+                    },
+                    |(path, url)| act(Action::SubmoduleUrlLoaded(path, url)),
+                )
+            }
+            Action::SubmoduleUrlLoaded(path, url) => {
+                let url = match url {
+                    Ok(url) => url.unwrap_or_default(),
+                    Err(error) => return self.fail("Could not read the submodule's URL", error),
+                };
+                let target = path.clone();
+                self.ask(
+                    Form::new("Change submodule URL", "Save", move |values: &Values| {
+                        run(Command::SubmoduleSetUrl { path: target.clone(), url: values.text("url") })
+                    })
+                    .message(&trf(
+                        "Where {path} is fetched from, such as after its repository moved. The change goes into .gitmodules, staged for you to commit.",
+                        &[("path", &path)],
+                    ))
+                    .field(Field::text("url", "URL", &url).required().hint("https://… or git@…")),
+                )
+            }
+            Action::LfsPrune => self.ask(Form::confirm(
+                "Delete unneeded LFS copies",
+                "Delete the local copies of LFS files that neither the checkout nor recent commits need and that are already on the remote? Git LFS downloads them again when they are needed.",
+                "Delete",
+                false,
+                run(Command::LfsPrune),
             )),
             Action::RangeDiff => {
                 let upstream = tab.status.as_ref().and_then(|status| status.branch.upstream.clone());
@@ -1325,6 +1397,7 @@ impl App {
                         "Update (check out its recorded commit)",
                         run(Command::SubmoduleUpdate { path: path.clone() }),
                     ),
+                    MenuItem::entry("Change URL…", act(Action::SubmoduleSetUrl(path.clone()))),
                     MenuItem::Separator,
                     MenuItem::entry("Copy path", Message::Copy(path.clone())),
                     MenuItem::entry(reveal_label(), Message::Reveal(full)),
@@ -1363,7 +1436,6 @@ impl App {
                     .iter()
                     .find(|stash| stash.name == *name)
                     .map_or_else(|| name.clone(), |stash| stash.sha.clone());
-                let name = name.clone();
                 self.menu_at_cursor(vec![
                     MenuItem::entry(
                         "Apply",
@@ -1382,10 +1454,7 @@ impl App {
                     MenuItem::entry("Rename…", act(Action::RenameStash(sha.clone()))),
                     MenuItem::entry(
                         "New branch from stash…",
-                        act(Action::NewBranch {
-                            start: Some(format!("{name}^")),
-                            label: Some(name.clone()),
-                        }),
+                        act(Action::StashBranch(sha.clone())),
                     ),
                     MenuItem::danger("Drop…", act(Action::DropStash(sha))),
                 ]);
@@ -2437,6 +2506,11 @@ fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
                 !tab.refs.remotes.is_empty(),
                 Message::OpenLfsLocks,
             ),
+            MenuItem::entry_if(
+                "Delete unneeded local copies…",
+                lfs.installed,
+                act(Action::LfsPrune),
+            ),
         ]);
         items.push(MenuItem::sub("Git LFS", lfs_items));
     }
@@ -2719,6 +2793,14 @@ fn file_menu_items(
             ));
         }
         let new = file_in(Area::Unstaged).is_some_and(|file| file.status == "?");
+        if !new && !tab.refs.remotes.is_empty() && logic::lfs_stores(path, &lfs.patterns) {
+            lfs_items.push(MenuItem::entry(
+                "Download this file from LFS",
+                run(Command::LfsPullFile {
+                    path: path.to_owned(),
+                }),
+            ));
+        }
         if !new && lfs.patterns.iter().any(|pattern| pattern.lockable) {
             lfs_items.extend([
                 MenuItem::entry(

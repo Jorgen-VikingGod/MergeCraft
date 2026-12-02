@@ -1750,6 +1750,41 @@ pub async fn stash_apply(repo: &str, name: &str, pop: bool) -> Result<OpResult> 
     Ok(ok(&result))
 }
 
+/// Makes branch `name` at the commit the stash was made on, checks it out, applies the stash
+/// there and drops it (`git stash branch`). On that commit the stash applies without conflicts,
+/// which makes this the way out when it no longer applies where it was made.
+pub async fn stash_branch(repo: &str, id: &str, name: &str) -> Result<OpResult> {
+    let name = check_ref(name.trim())?;
+    if name.is_empty() {
+        return Err(Error::Validation("Enter a branch name".to_owned()));
+    }
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    let entry = stash_entry(repo, id).await?;
+    let result = git_unchecked(repo, &["stash", "branch", name, &entry]).await?;
+    if result.code != 0 {
+        // The branch is made and checked out before the stash is applied: a stash that then
+        // stops at a conflict is kept, and the conflict is the user's to resolve.
+        if !queries::status(repo).await?.conflicts.is_empty() {
+            return Ok(OpResult {
+                ok: false,
+                conflicts: true,
+                message: result.output(),
+                operation: None,
+                files: None,
+            });
+        }
+        return Err(GitError::new(
+            &["stash", "branch", name, &entry],
+            result.code,
+            &result.err,
+            &result.out(),
+        )
+        .into());
+    }
+    Ok(ok(&result))
+}
+
 pub async fn stash_drop(repo: &str, name: &str) -> Result<OpResult> {
     let lock = repo_lock(repo);
     let _guard = lock.lock().await;
@@ -2427,6 +2462,23 @@ pub async fn submodule_update(
 /// Removes a submodule: its files and its entry in `.gitmodules`, staged for the next commit.
 /// Refused while it has changes of its own, untracked and ignored files included, which would
 /// be lost.
+/// Points the submodule at `path` to another URL, in `.gitmodules` (staged, for the user to
+/// commit) and in this clone's own config.
+pub async fn submodule_set_url(repo: &str, path: &str, url: &str) -> Result<OpResult> {
+    safe_path(repo, path)?;
+    let url = check_ref(url.trim())?;
+    if url.is_empty() {
+        return Err(Error::Validation("Enter the submodule's URL".to_owned()));
+    }
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    git(repo, &["submodule", "set-url", "--", path, url]).await?;
+    // Staged, as `submodule add` and `rm` leave it: git refuses other submodule changes
+    // while .gitmodules has unstaged ones.
+    git(repo, &["add", "--", ".gitmodules"]).await?;
+    Ok(ok(&git(repo, &["submodule", "sync", "--", path]).await?))
+}
+
 pub async fn submodule_remove(repo: &str, path: &str) -> Result<OpResult> {
     let inside = safe_path(repo, path)?;
     let lock = repo_lock(repo);
@@ -2503,6 +2555,36 @@ pub async fn lfs_pull(repo: &str, progress: Option<&Progress>) -> Result<OpResul
 }
 
 /// Locks a file on the LFS server, so nobody else pushes changes to it.
+/// Downloads one file's LFS content and puts it in the working tree in place of its pointer.
+pub async fn lfs_pull_file(
+    repo: &str,
+    path: &str,
+    progress: Option<&Progress>,
+) -> Result<OpResult> {
+    safe_path(repo, path)?;
+    // git-lfs reads `--include` as comma-separated patterns.
+    if path.contains(',') {
+        return invalid(
+            "Git LFS can't download a single file whose name has a comma in it; download all LFS files instead",
+        );
+    }
+    let include = format!("--include={path}");
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    let args = ["lfs", "pull", &include, "--exclude="];
+    Ok(ok(&run(repo, &args, with_progress(progress)).await?))
+}
+
+/// Deletes the local copies of LFS files that neither the checkout nor recent history needs,
+/// and that are already on the remote; `git lfs prune` decides which.
+pub async fn lfs_prune(repo: &str, progress: Option<&Progress>) -> Result<OpResult> {
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    Ok(ok(
+        &run(repo, &["lfs", "prune"], with_progress(progress)).await?
+    ))
+}
+
 pub async fn lfs_lock(repo: &str, path: &str) -> Result<OpResult> {
     safe_path(repo, path)?;
     let path = check_ref(path)?;

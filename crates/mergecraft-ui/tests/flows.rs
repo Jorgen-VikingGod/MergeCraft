@@ -3506,6 +3506,25 @@ async fn a_submodule_is_added_and_removed_from_its_menu() {
     )
     .await;
     let items = app.menu.as_ref().unwrap().items.clone();
+    // Its URL changes first, from the same menu: the dialog starts with the current one.
+    let Some(Some(change)) = find_entry(&items, "Change URL…") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, change).await;
+    let form = app.form.as_ref().expect("the URL dialog");
+    assert_eq!(form.title, "Change submodule URL");
+    assert_eq!(form.values().text("url"), library.to_string_lossy());
+    drive(
+        &mut app,
+        Message::FormText(0, "https://example.com/lib.git".into()),
+    )
+    .await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(
+        f.git(&["config", "-f", ".gitmodules", "submodule.vendor/lib.url"])
+            .trim(),
+        "https://example.com/lib.git"
+    );
     let Some(Some(remove)) = find_entry(&items, "Remove…") else {
         panic!("{:?}", labels(&items))
     };
@@ -4490,4 +4509,155 @@ async fn a_tab_whose_history_changed_behind_another_still_shows_a_commit() {
     let tab = app.current().unwrap();
     assert_eq!(tab.detail.as_ref().map(|d| &d.sha), tab.selected.as_ref());
     assert!(tab.commit_pane.diff.is_some());
+}
+
+#[tokio::test]
+async fn a_stash_becomes_a_branch_from_its_menu() {
+    let f = fixture();
+    f.write("a.txt", "stashed\n");
+    f.git(&["stash", "push", "-q", "-m", "my work"]);
+    f.commit("a.txt", "moved on\n", "main moved on");
+    let mut app = opened(&f, false).await;
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::Stash("stash@{0}".into())),
+    )
+    .await;
+    let menu = app.menu.as_ref().expect("the stash menu").items.clone();
+    let Some(Some(branch)) = find_entry(&menu, "New branch from stash…") else {
+        panic!("{:?}", labels(&menu))
+    };
+    drive(&mut app, branch).await;
+    assert_eq!(app.form.as_ref().unwrap().title, "New branch from stash");
+    drive(&mut app, Message::FormText(0, "my work".into())).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "my-work");
+    assert_eq!(f.read("a.txt"), "stashed\n");
+    assert!(f.git(&["stash", "list"]).is_empty());
+    assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}
+
+#[tokio::test]
+async fn a_worktree_is_removed_with_its_branch() {
+    let f = fixture();
+    let place = f.root.join("tree-two");
+    git(
+        &f.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "done-here",
+            place.to_str().unwrap(),
+        ],
+    );
+    let mut app = opened(&f, false).await;
+    let path = app
+        .current()
+        .unwrap()
+        .refs
+        .worktrees
+        .iter()
+        .find(|tree| tree.path.ends_with("tree-two"))
+        .unwrap()
+        .path
+        .clone();
+    drive(&mut app, Message::Action(Action::RemoveWorktree(path))).await;
+    let form = app.form.as_ref().unwrap();
+    assert_eq!(form.fields.len(), 1, "the branch checkbox");
+    assert!(!form.values().check("branch"), "off unless asked");
+    drive(&mut app, Message::FormCheck(0, true)).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert!(!place.exists());
+    assert!(f.git(&["branch", "--list", "done-here"]).is_empty());
+    assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}
+
+#[tokio::test]
+async fn an_unmerged_branch_stays_when_its_worktree_is_removed() {
+    let f = fixture();
+    let place = f.root.join("tree-three");
+    git(
+        &f.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "unfinished",
+            place.to_str().unwrap(),
+        ],
+    );
+    git(
+        &place,
+        &["commit", "-q", "--allow-empty", "-m", "only here"],
+    );
+    let mut app = opened(&f, false).await;
+    let path = place.to_string_lossy().into_owned();
+    let path = app
+        .current()
+        .unwrap()
+        .refs
+        .worktrees
+        .iter()
+        .find(|tree| tree.path.ends_with("tree-three"))
+        .map_or(path, |tree| tree.path.clone());
+    drive(&mut app, Message::Action(Action::RemoveWorktree(path))).await;
+    drive(&mut app, Message::FormCheck(0, true)).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert!(!place.exists(), "the folder goes");
+    assert!(
+        !f.git(&["branch", "--list", "unfinished"]).is_empty(),
+        "its commit is kept on the branch"
+    );
+    assert!(toast_kinds(&app).contains(&ToastKind::Error));
+}
+
+#[tokio::test]
+async fn an_lfs_file_has_a_download_entry_and_copies_are_pruned() {
+    let f = fixture();
+    if mergecraft_core::queries::lfs(&f.repo)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        eprintln!("git-lfs isn't installed; skipping");
+        return;
+    }
+    f.git(&["lfs", "install", "--local"]);
+    f.git(&["lfs", "track", "*.bin"]);
+    f.commit("data.bin", "binary\n", "data");
+    f.git(&["remote", "add", "origin", "https://example.com/repo.git"]);
+    let mut app = opened(&f, false).await;
+    let menu = |path: &str| MenuRequest::File {
+        area: None,
+        path: path.into(),
+        rev: None,
+    };
+    drive(&mut app, Message::OpenMenu(menu("data.bin"))).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(
+        matches!(
+            find_entry(&items, "Download this file from LFS"),
+            Some(Some(_))
+        ),
+        "{:?}",
+        labels(&items)
+    );
+    drive(&mut app, Message::OpenMenu(menu("a.txt"))).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(find_entry(&items, "Download this file from LFS").is_none());
+
+    drive(&mut app, Message::Action(Action::LfsPrune)).await;
+    assert_eq!(
+        app.form.as_ref().unwrap().title,
+        "Delete unneeded LFS copies"
+    );
+    drive(&mut app, Message::FormSubmit).await;
+    let toasts: Vec<_> = app.toasts.iter().map(|toast| &toast.message).collect();
+    assert!(
+        toast_kinds(&app).contains(&ToastKind::Success),
+        "{toasts:?}"
+    );
 }

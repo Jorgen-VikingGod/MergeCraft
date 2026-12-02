@@ -1035,3 +1035,26 @@ Opening {tool}…	{tool} wird geöffnet…	Ouverture de {tool}…	Abriendo {tool
 None	Keines	Aucun	Ninguna
 Menu	Menü	Menu	Menú
 OK	OK	OK	Aceptar
+New branch from stash	Neuer Branch aus Stash	Nouvelle branche depuis la remise	Nueva rama desde el stash
+Checks out a new branch at the commit “{message}” was made on, applies the stash there and drops it. On that commit it applies without conflicts.	Checkt einen neuen Branch an dem Commit aus, auf dem „{message}“ entstand, wendet den Stash dort an und verwirft ihn. Auf diesem Commit lässt er sich ohne Konflikte anwenden.	Extrait une nouvelle branche au commit sur lequel « {message} » a été créée, y applique la remise puis la supprime. Sur ce commit, elle s’applique sans conflit.	Crea y cambia a una rama nueva en el commit sobre el que se hizo «{message}», aplica allí el stash y lo descarta. Sobre ese commit se aplica sin conflictos.
+feature/my-change	feature/meine-aenderung	feature/mon-changement	feature/mi-cambio
+URL	URL	URL	URL
+https://… or git@…	https://… oder git@…	https://… ou git@…	https://… o git@…
+Also delete the branch {branch} (only if it is merged)	Auch den Branch {branch} löschen (nur wenn er gemergt ist)	Supprimer aussi la branche {branch} (seulement si elle est fusionnée)	Eliminar también la rama {branch} (solo si está fusionada)
+Could not read the submodule's URL	Die URL des Submoduls konnte nicht gelesen werden	Impossible de lire l’URL du sous-module	No se pudo leer la URL del submódulo
+Change submodule URL	Submodul-URL ändern	Modifier l’URL du sous-module	Cambiar la URL del submódulo
+Where {path} is fetched from, such as after its repository moved. The change goes into .gitmodules, staged for you to commit.	Woher {path} geholt wird, etwa nachdem sein Repository umgezogen ist. Die Änderung kommt in .gitmodules und wird für deinen Commit vorgemerkt.	D’où {path} est récupéré, par exemple après le déplacement de son dépôt. La modification va dans .gitmodules, indexée pour que vous la validiez.	De dónde se obtiene {path}, por ejemplo después de que su repositorio se haya movido. El cambio va a .gitmodules, preparado para que hagas commit.
+Delete unneeded LFS copies	Nicht benötigte LFS-Kopien löschen	Supprimer les copies LFS inutiles	Eliminar copias LFS innecesarias
+Delete the local copies of LFS files that neither the checkout nor recent commits need and that are already on the remote? Git LFS downloads them again when they are needed.	Die lokalen Kopien von LFS-Dateien löschen, die weder der Checkout noch neuere Commits brauchen und die schon auf dem Remote liegen? Git LFS lädt sie wieder herunter, wenn sie gebraucht werden.	Supprimer les copies locales des fichiers LFS dont ni l’extraction ni les commits récents n’ont besoin et qui sont déjà sur le dépôt distant ? Git LFS les téléchargera de nouveau si nécessaire.	¿Eliminar las copias locales de archivos LFS que ni la copia de trabajo ni los commits recientes necesitan y que ya están en el remoto? Git LFS las vuelve a descargar cuando hagan falta.
+Change URL…	URL ändern…	Modifier l’URL…	Cambiar URL…
+Delete unneeded local copies…	Nicht benötigte lokale Kopien löschen…	Supprimer les copies locales inutiles…	Eliminar copias locales innecesarias…
+Download this file from LFS	Diese Datei aus LFS herunterladen	Télécharger ce fichier depuis LFS	Descargar este archivo de LFS
+Making a branch from the stash	Branch wird aus dem Stash erstellt	Création d’une branche depuis la remise	Creando una rama desde el stash
+Changing the submodule's URL	URL des Submoduls wird geändert	Modification de l’URL du sous-module	Cambiando la URL del submódulo
+Downloading {path}	{path} wird heruntergeladen	Téléchargement de {path}	Descargando {path}
+Deleting LFS copies nothing needs	Nicht benötigte LFS-Kopien werden gelöscht	Suppression des copies LFS inutiles	Eliminando copias LFS innecesarias
+Worktree and its branch {branch} removed	Worktree und sein Branch {branch} entfernt	Arbre de travail et sa branche {branch} retirés	Árbol de trabajo y su rama {branch} quitados
+Checked out {name} with the stash applied	{name} ausgecheckt, Stash angewendet	{name} extraite, remise appliquée	Cambiado a {name} con el stash aplicado
+The URL of {path} is changed; commit .gitmodules to keep it	Die URL von {path} ist geändert; committe .gitmodules, damit es so bleibt	L’URL de {path} est modifiée ; validez .gitmodules pour la conserver	La URL de {path} ha cambiado; haz commit de .gitmodules para conservarla
+{path} downloaded	{path} heruntergeladen	{path} téléchargé	{path} descargado
+Unneeded LFS copies deleted	Nicht benötigte LFS-Kopien gelöscht	Copies LFS inutiles supprimées	Copias LFS innecesarias eliminadas

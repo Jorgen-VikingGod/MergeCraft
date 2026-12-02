@@ -899,6 +899,56 @@ pub fn lfs_track_suggestion(
     .then_some(pattern)
 }
 
+/// Whether one of the LFS patterns covers `path`, as git reads `.gitattributes`: a pattern
+/// without a slash matches the file's name in any folder below its attributes file, one with a
+/// slash the path from that folder on. `*` and `?` stay within a folder, `**` crosses them.
+pub fn lfs_stores(path: &str, tracked: &[mergecraft_core::model::LfsPattern]) -> bool {
+    tracked.iter().any(|known| {
+        let folder = known
+            .source
+            .strip_suffix(".gitattributes")
+            .unwrap_or(&known.source)
+            .trim_end_matches('/');
+        let below = if folder.is_empty() {
+            Some(path)
+        } else {
+            path.strip_prefix(folder)
+                .and_then(|rest| rest.strip_prefix('/'))
+        };
+        let Some(below) = below else {
+            return false;
+        };
+        let pattern = known.pattern.as_str();
+        if pattern.trim_start_matches('/').contains('/') {
+            glob(pattern.trim_start_matches('/').as_bytes(), below.as_bytes())
+        } else {
+            let name = below.rsplit('/').next().unwrap_or(below);
+            glob(pattern.as_bytes(), name.as_bytes())
+        }
+    })
+}
+
+/// Matches `text` against a gitattributes glob: `*`, `?` and `**`; anything else literally.
+fn glob(pattern: &[u8], text: &[u8]) -> bool {
+    match pattern {
+        [] => text.is_empty(),
+        [b'*', b'*', rest @ ..] => {
+            let rest = rest.strip_prefix(b"/").unwrap_or(rest);
+            (0..=text.len()).any(|at| glob(rest, &text[at..]))
+        }
+        [b'*', rest @ ..] => {
+            let reach = text.iter().position(|&c| c == b'/').unwrap_or(text.len());
+            (0..=reach).any(|at| glob(rest, &text[at..]))
+        }
+        [b'?', rest @ ..] => text
+            .split_first()
+            .is_some_and(|(&c, tail)| c != b'/' && glob(rest, tail)),
+        [c, rest @ ..] => text
+            .split_first()
+            .is_some_and(|(t, tail)| t == c && glob(rest, tail)),
+    }
+}
+
 /// "3 hours ago", "in 1 minute": whole phrases in the table, as other languages change the
 /// word with the phrase around it ("vor 3 Stunden").
 fn relative(amount: i64, unit: &str, past: bool) -> String {
@@ -1193,6 +1243,45 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Lru<K, V> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn lfs_patterns_cover_files_as_git_reads_them() {
+        use mergecraft_core::model::LfsPattern;
+        let tracked = |pattern: &str, source: &str| LfsPattern {
+            pattern: pattern.to_owned(),
+            source: source.to_owned(),
+            lockable: false,
+        };
+        let root = [tracked("*.psd", ".gitattributes")];
+        assert!(lfs_stores("art.psd", &root));
+        assert!(
+            lfs_stores("deep/down/art.psd", &root),
+            "a name in any folder"
+        );
+        assert!(!lfs_stores("art.psd.txt", &root));
+        let assets = [tracked("*.wav", "assets/.gitattributes")];
+        assert!(lfs_stores("assets/a.wav", &assets));
+        assert!(lfs_stores("assets/x/a.wav", &assets));
+        assert!(!lfs_stores("a.wav", &assets), "only below its file");
+        assert!(!lfs_stores("assetsx/a.wav", &assets));
+        let paths = [
+            tracked("/media/*.mp4", ".gitattributes"),
+            tracked("data/**/*.bin", ".gitattributes"),
+            tracked("v?.dat", ".gitattributes"),
+        ];
+        assert!(lfs_stores("media/clip.mp4", &paths));
+        assert!(
+            !lfs_stores("media/sub/clip.mp4", &paths),
+            "* stays in its folder"
+        );
+        assert!(!lfs_stores("other/media/clip.mp4", &paths));
+        assert!(
+            lfs_stores("data/a.bin", &paths),
+            "** may be no folder at all"
+        );
+        assert!(lfs_stores("data/x/y/a.bin", &paths));
+        assert!(lfs_stores("v1.dat", &paths) && !lfs_stores("v10.dat", &paths));
+    }
     use super::*;
 
     #[test]

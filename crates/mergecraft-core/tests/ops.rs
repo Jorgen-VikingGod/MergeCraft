@@ -3726,3 +3726,169 @@ async fn a_rebase_says_whether_it_stopped_to_edit_or_at_a_conflict() {
         Some(Operation::Rebase { editing: false, .. })
     ));
 }
+
+#[tokio::test]
+async fn a_stash_that_no_longer_applies_becomes_a_branch_of_its_own() {
+    let f = Fixture::with_history();
+    let base = f.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    f.write("a.txt", "one\ntwo\nthree\nfour\nSTASHED\n");
+    f.git(&["stash", "push", "-q", "-m", "my work"]);
+    let stash = f.git(&["rev-parse", "stash@{0}"]).trim().to_owned();
+    // main moves on over the same line, so the stash would conflict here.
+    f.commit("a.txt", "one\ntwo\nthree\nfour\nMAIN\n", "third");
+    assert!(matches!(
+        ops::stash_branch(&f.repo, &stash, "  ").await,
+        Err(Error::Validation(_))
+    ));
+    assert!(ops::stash_branch(&f.repo, &stash, "--force").await.is_err());
+
+    let result = ops::stash_branch(&f.repo, &stash, "rescued").await.unwrap();
+    assert!(result.ok && !result.conflicts, "{}", result.message);
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "rescued");
+    assert_eq!(f.git(&["rev-parse", "HEAD"]).trim(), base);
+    assert_eq!(f.read("a.txt"), "one\ntwo\nthree\nfour\nSTASHED\n");
+    assert!(
+        f.git(&["stash", "list"]).trim().is_empty(),
+        "the stash is dropped"
+    );
+    // The stash is gone, so it can't be made into a branch twice.
+    assert!(matches!(
+        ops::stash_branch(&f.repo, &stash, "again").await,
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_submodule_gets_another_url() {
+    let f = Fixture::with_history();
+    let library = f.root.join("library");
+    std::fs::create_dir(&library).unwrap();
+    raw_git(&library, &["init", "-q", "-b", "main"]);
+    f.identity(&library);
+    commit_at(&library, "lib.txt", "lib\n", "library");
+    mergecraft_core::runner::set_child_env(mergecraft_core::runner::ChildEnv {
+        set: vec![
+            ("GIT_CONFIG_COUNT".into(), "1".into()),
+            ("GIT_CONFIG_KEY_0".into(), "protocol.file.allow".into()),
+            ("GIT_CONFIG_VALUE_0".into(), "always".into()),
+        ],
+        remove: Vec::new(),
+    });
+    let result =
+        ops::submodule_add(&f.repo, library.to_str().unwrap(), "vendor/library", None).await;
+    if let Err(error) = &result
+        && error.to_string().contains("transport 'file' not allowed")
+    {
+        eprintln!("file:// submodules are refused here; skipping");
+        return;
+    }
+    result.unwrap();
+    assert_eq!(
+        queries::submodule_url(&f.repo, "vendor/library")
+            .await
+            .unwrap()
+            .as_deref(),
+        library.to_str()
+    );
+    assert_eq!(queries::submodule_url(&f.repo, "nope").await.unwrap(), None);
+    let moved = "https://example.com/library.git";
+    assert!(matches!(
+        ops::submodule_set_url(&f.repo, "vendor/library", " ").await,
+        Err(Error::Validation(_))
+    ));
+    assert!(
+        ops::submodule_set_url(&f.repo, "../outside", moved)
+            .await
+            .is_err()
+    );
+    ops::submodule_set_url(&f.repo, "vendor/library", moved)
+        .await
+        .unwrap();
+    let key = "submodule.vendor/library.url";
+    assert_eq!(
+        f.git(&["config", "-f", ".gitmodules", key]).trim(),
+        moved,
+        "in .gitmodules"
+    );
+    assert_eq!(f.git(&["config", key]).trim(), moved, "and in this clone");
+    assert_eq!(
+        queries::submodule_url(&f.repo, "vendor/library")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(moved)
+    );
+    assert!(
+        f.git(&["diff", "--cached", "--name-only"])
+            .contains(".gitmodules"),
+        "the change is staged"
+    );
+    assert!(
+        !f.git(&["diff", "--name-only"]).contains(".gitmodules"),
+        "all of it"
+    );
+}
+
+#[tokio::test]
+async fn one_lfs_file_is_downloaded_and_unneeded_copies_pruned() {
+    let f = Fixture::with_history();
+    if queries::lfs(&f.repo).await.unwrap().is_none() {
+        eprintln!("git-lfs isn't installed; skipping");
+        return;
+    }
+    ops::lfs_install(&f.repo).await.unwrap();
+    ops::lfs_track(&f.repo, &["*.bin".into()], false)
+        .await
+        .unwrap();
+    f.write("big.bin", "big content\n");
+    f.write("other.bin", "other content\n");
+    f.git(&["add", ".gitattributes", "big.bin", "other.bin"]);
+    f.git(&["commit", "-q", "-m", "binaries"]);
+    let remote = f.root.join("remote.git");
+    raw_git(
+        &f.root,
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    f.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    let pushed = Command::new("git")
+        .args(["push", "-q", "origin", "main"])
+        .current_dir(&f.path)
+        .output()
+        .unwrap();
+    if !pushed.status.success() {
+        // Older git-lfs can't push to a plain folder.
+        eprintln!(
+            "git-lfs can't push to a local remote here; skipping: {}",
+            String::from_utf8_lossy(&pushed.stderr)
+        );
+        return;
+    }
+    let clone = f.root.join("clone");
+    let cloned = Command::new("git")
+        .args(["clone", "-q", remote.to_str().unwrap(), "clone"])
+        .current_dir(&f.root)
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .output()
+        .unwrap();
+    assert!(cloned.status.success());
+    f.identity(&clone);
+    let pointer = |name: &str| {
+        std::fs::read_to_string(clone.join(name))
+            .unwrap()
+            .starts_with("version https://git-lfs")
+    };
+    assert!(pointer("big.bin") && pointer("other.bin"));
+    let repo = clone.to_str().unwrap();
+    assert!(ops::lfs_pull_file(repo, "../big.bin", None).await.is_err());
+    assert!(matches!(
+        ops::lfs_pull_file(repo, "a,b.bin", None).await,
+        Err(Error::Invalid(_))
+    ));
+    ops::lfs_pull_file(repo, "big.bin", None).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(clone.join("big.bin")).unwrap(),
+        "big content\n"
+    );
+    assert!(pointer("other.bin"), "only the file asked for");
+    ops::lfs_prune(repo, None).await.unwrap();
+}
