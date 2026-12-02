@@ -4780,15 +4780,20 @@ async fn files_and_the_repository_open_in_the_chosen_editor_and_terminal() {
         "in the repository"
     );
 
-    // Ctrl+Shift+T does the same, and the Repository menu shows that key.
-    std::fs::remove_dir_all(f.path.join("made by terminal")).unwrap();
+    // Ctrl+Shift+T does the same, and the Repository menu shows that key. (A folder of its own:
+    // on Windows the first terminal may still hold the other one.)
+    drive(
+        &mut app,
+        Message::SetTerminalCommand("git init -q \"made by the key\"".into()),
+    )
+    .await;
     drive(
         &mut app,
         Message::Key(egui::Key::T, Modifiers::COMMAND | Modifiers::SHIFT),
     )
     .await;
     assert!(
-        appears(&f.path.join("made by terminal/.git")),
+        appears(&f.path.join("made by the key/.git")),
         "from its key"
     );
     drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
