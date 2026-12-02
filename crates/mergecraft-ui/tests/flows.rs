@@ -4698,6 +4698,15 @@ async fn files_and_the_repository_open_in_the_chosen_editor_and_terminal() {
         labels(&items)
     );
 
+    // Ctrl+Shift+E then opens the page where one is chosen.
+    drive(
+        &mut app,
+        Message::Key(egui::Key::E, Modifiers::COMMAND | Modifiers::SHIFT),
+    )
+    .await;
+    assert_eq!(app.settings_page, mergecraft_ui::app::SettingsPage::Tools);
+    drive(&mut app, Message::OverlayClose).await;
+
     // git stands in for an editor and a terminal: what it makes shows that it ran, where.
     drive(&mut app, Message::SetEditorCommand("git init -q".into())).await;
     let full = f
@@ -4730,6 +4739,29 @@ async fn files_and_the_repository_open_in_the_chosen_editor_and_terminal() {
         appears(&f.path.join("made by terminal/.git")),
         "in the repository"
     );
+
+    // Ctrl+Shift+T does the same, and the Repository menu shows that key.
+    std::fs::remove_dir_all(f.path.join("made by terminal")).unwrap();
+    drive(
+        &mut app,
+        Message::Key(egui::Key::T, Modifiers::COMMAND | Modifiers::SHIFT),
+    )
+    .await;
+    assert!(
+        appears(&f.path.join("made by terminal/.git")),
+        "from its key"
+    );
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    for label in ["Open terminal here", "Open in git"] {
+        assert!(
+            items.iter().any(|item| matches!(
+                item,
+                MenuItem::Entry { shortcut: Some(_), .. } if item.label() == Some(label)
+            )),
+            "{label} shows its key"
+        );
+    }
 
     // A program that isn't there says so.
     drive(
@@ -4858,4 +4890,36 @@ async fn git_flow_is_set_up_and_a_feature_started_and_finished_from_the_menus() 
     assert!(f.git(&["branch", "--list", "feature/new-menu"]).is_empty());
     assert_eq!(f.read("menu.txt"), "menu\n");
     assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}
+
+#[tokio::test]
+async fn the_command_palette_opens_from_its_keys_and_the_view_menu_and_escape_closes_it() {
+    let f = fixture();
+    let mut app = opened(&f, true).await;
+    drive(&mut app, Message::Key(egui::Key::F1, Modifiers::NONE)).await;
+    assert!(app.palette, "F1 opens the palette");
+    // The box names itself for assistive technology; what is drawn is its search field.
+    assert!(Screen::new().show(&app).has("Search commands"));
+    drive(&mut app, Message::Key(egui::Key::Escape, Modifiers::NONE)).await;
+    assert!(!app.palette, "Escape closes it");
+
+    drive(
+        &mut app,
+        Message::Key(egui::Key::P, Modifiers::COMMAND | Modifiers::SHIFT),
+    )
+    .await;
+    assert!(app.palette, "Ctrl+Shift+P opens it too");
+    drive(&mut app, Message::Palette(false)).await;
+
+    let menus = app.bar_menus();
+    let (_, view) = menus.iter().find(|(title, _)| *title == "View").unwrap();
+    let entry = view
+        .iter()
+        .find(|item| item.label() == Some("Find a command…"))
+        .expect("the View menu offers the palette");
+    let MenuItem::Entry { message, .. } = entry else {
+        panic!("an entry");
+    };
+    drive(&mut app, message.clone().unwrap()).await;
+    assert!(app.palette);
 }

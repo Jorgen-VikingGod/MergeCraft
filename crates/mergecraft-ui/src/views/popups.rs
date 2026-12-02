@@ -320,3 +320,35 @@ pub fn toasts(ctx: &Context, cx: &Cx) {
             }
         });
 }
+
+/// The command palette: every command of the menu bar, found by typing part of its name (in the
+/// interface language or in English). A pick fires the command as a menu choice does, which
+/// `craft.rs` turns back into its message.
+pub fn palette(ui: &mut Ui, cx: &Cx) {
+    use craft_ui::menu::search::{SearchIndex, SearchWords, Synonyms};
+    use craft_ui::patterns::panels::CommandPalette;
+    use craft_ui::runtime::env::Env;
+    let target = if cfg!(windows) {
+        craft_menu::Target::Windows
+    } else {
+        craft_menu::Target::Linux
+    };
+    let entries = cx
+        .app
+        .bar
+        .help_entries(target, &craft_menu::LayoutOptions::new("MergeCraft"));
+    let env = Env::of(ui);
+    let view = env.view();
+    let index = SearchIndex::new(&view, &entries, &Synonyms::of(&view.words::<SearchWords>()));
+    let mut open = true;
+    CommandPalette::new(
+        tr("Find a command"),
+        &entries,
+        &index,
+        Bind::bound(&mut open),
+    )
+    .show(ui);
+    if !open {
+        cx.send(Message::Palette(false));
+    }
+}

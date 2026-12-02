@@ -1112,3 +1112,5 @@ Git flow is set up: work goes on {develop}, releases to {main}	Git Flow ist eing
 Started {name}	{name} begonnen	{name} commencée	{name} empezada
 Finished {branch}	{branch} abgeschlossen	{branch} terminée	{branch} terminada
 Set up	Einrichten	Configurer	Configurar
+Find a command	Befehl suchen	Rechercher une commande	Buscar un comando
+Find a command…	Befehl suchen…	Rechercher une commande…	Buscar un comando…

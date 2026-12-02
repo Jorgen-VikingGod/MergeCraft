@@ -1092,6 +1092,8 @@ pub struct App {
     /// The command whose key is being recorded in Settings › Keyboard shortcuts, and which of
     /// its keys it replaces (`None`: a key is added).
     pub recording: Option<(String, Option<usize>)>,
+    /// The command palette is open: it lists the commands of the menu bar to search.
+    pub palette: bool,
     next_id: u64,
     pub(crate) config_dir: PathBuf,
     pub(crate) store: RepoStore,
@@ -1377,6 +1379,8 @@ pub enum Message {
     SetTerminalCommand(String),
     /// Opens the settings on one page.
     OpenSettingsAt(SettingsPage),
+    /// Opens or closes the command palette.
+    Palette(bool),
     Instance(String),
     Watched(String, WatchEvent),
     Key(Key, Modifiers),
@@ -1508,6 +1512,7 @@ impl App {
             git_config: GitConfigState::default(),
             settings_page: SettingsPage::default(),
             recording: None,
+            palette: false,
             next_id: 1,
             config_dir: store.dir(),
             store,
@@ -2953,6 +2958,13 @@ impl App {
             }
             Message::SettingsPage(page) => {
                 self.settings_page = page;
+                Task::none()
+            }
+            Message::Palette(open) => {
+                self.palette = open;
+                if open {
+                    self.menu = None;
+                }
                 Task::none()
             }
             Message::OpenSettingsAt(page) => {
@@ -5405,7 +5417,14 @@ impl App {
             "zoom.out" => Message::Zoom(1.0 / 1.1),
             "zoom.reset" => Message::Zoom(0.0),
             "window.fullscreen" => Message::Window(WindowAction::ToggleFullscreen),
+            "palette" => Message::Palette(true),
             "repo.terminal" => Message::OpenTerminal(self.current()?.path.clone()),
+            // Without an editor, the key does what its menu entry offers: choosing one.
+            "repo.editor"
+                if mergecraft_core::launch::program_name(&self.settings.tools.editor).is_none() =>
+            {
+                Message::OpenSettingsAt(SettingsPage::Tools)
+            }
             "repo.editor" => Message::OpenInEditor(self.current()?.path.clone()),
             _ => return None,
         })
@@ -5452,6 +5471,13 @@ impl App {
     fn key(&mut self, key: Key, modifiers: Modifiers) -> Task<Message> {
         if self.recording.is_some() {
             return self.record_key(key, modifiers);
+        }
+        // The palette's field takes the typing; Escape closes it.
+        if self.palette {
+            if key == Key::Escape {
+                self.palette = false;
+            }
+            return Task::none();
         }
         if key == Key::Escape {
             if self.menu.take().is_some() {

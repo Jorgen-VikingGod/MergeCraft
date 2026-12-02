@@ -469,7 +469,7 @@ pub fn build_result(chunks: &[ConflictChunk], choices: &[Option<Choice>]) -> Str
 /// The commands keys can be given to: (id, English label, default keys). Keys are written as
 /// craft-keymap chords, where `Cmd` is Ctrl outside macOS. The arrow keys, Escape and the
 /// rebase editor's letters are fixed and not listed.
-pub const SHORTCUTS: [(&str, &str, &[&str]); 18] = [
+pub const SHORTCUTS: [(&str, &str, &[&str]); 19] = [
     ("view.history", "All commits", &["Cmd+1"]),
     ("view.changes", "Local changes", &["Cmd+2"]),
     ("edit.undo", "Undo the last operation", &["Cmd+Z"]),
@@ -498,8 +498,17 @@ pub const SHORTCUTS: [(&str, &str, &[&str]); 18] = [
     ("zoom.out", "Zoom out", &["Cmd+Minus"]),
     ("zoom.reset", "Actual size", &["Cmd+0"]),
     ("window.fullscreen", "Full screen", &["F11"]),
-    ("repo.terminal", "Open a terminal in the repository", &[]),
-    ("repo.editor", "Open the repository in the editor", &[]),
+    ("palette", "Find a command", &["Cmd+Shift+P", "F1"]),
+    (
+        "repo.terminal",
+        "Open a terminal in the repository",
+        &["Cmd+Shift+T"],
+    ),
+    (
+        "repo.editor",
+        "Open the repository in the editor",
+        &["Cmd+Shift+E"],
+    ),
 ];
 
 /// A command's keys: the user's (an empty list: cleared), else its defaults.

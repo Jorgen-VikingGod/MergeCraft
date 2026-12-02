@@ -158,6 +158,9 @@ pub fn root(ui: &mut Ui, app: &App) -> Vec<Message> {
     if let Some(menu) = &app.menu {
         popups::menu(ui, &cx, menu);
     }
+    if app.palette {
+        popups::palette(ui, &cx);
+    }
     popups::toasts(&ctx, &cx);
     cx.finish()
 }

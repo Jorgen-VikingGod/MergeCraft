@@ -1751,6 +1751,8 @@ impl App {
             diff: label(false, &chosen.diff),
             merge: label(true, &chosen.merge),
             editor: mergecraft_core::launch::program_name(&chosen.editor),
+            editor_key: self.shortcut("repo.editor"),
+            terminal_key: self.shortcut("repo.terminal"),
         }
     }
 
@@ -1899,6 +1901,8 @@ impl App {
             MenuItem::entry_if("Search commits", has_repo, Message::SearchFocus)
                 .key(self.shortcut("search")),
             MenuItem::entry_if("Filter history…", has_repo, act(Action::FilterHistory)),
+            MenuItem::entry("Find a command…", Message::Palette(true))
+                .key(self.shortcut("palette")),
             MenuItem::entry_if("Refresh", has_repo, Message::Refresh)
                 .key(self.shortcut("repo.refresh")),
             MenuItem::Separator,
@@ -2675,11 +2679,12 @@ fn repository_items(tab: &RepoTab, tools: &ToolLabels) -> Vec<MenuItem> {
         MenuItem::entry("Refresh", Message::Refresh),
         MenuItem::entry("Copy repository path", Message::Copy(tab.path.clone())),
         MenuItem::entry(reveal_label(), Message::Reveal(tab.path.clone())),
-        editor_item(tools, &tab.path),
+        editor_item(tools, &tab.path).key(tools.editor_key),
         MenuItem::entry(
             "Open terminal here",
             Message::OpenTerminal(tab.path.clone()),
-        ),
+        )
+        .key(tools.terminal_key),
     ]);
     if let Some(web) = web_repo(tab, None) {
         items.push(MenuItem::entry(
@@ -2739,6 +2744,9 @@ pub(crate) struct ToolLabels {
     diff: Option<String>,
     merge: Option<String>,
     editor: Option<String>,
+    /// The keys that open the repository in the editor and a terminal in it.
+    editor_key: Option<craft_keymap::Chord>,
+    terminal_key: Option<craft_keymap::Chord>,
 }
 
 /// "Open in code" for a file or folder, or a way to choose an editor when there is none yet.

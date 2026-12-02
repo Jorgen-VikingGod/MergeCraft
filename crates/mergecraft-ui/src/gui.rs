@@ -400,6 +400,7 @@ impl Shell {
             "discards" => Message::OpenDiscards,
             "lfs" => Message::OpenLfsLocks,
             "about" => Message::OpenAbout,
+            "palette" => Message::Palette(true),
             "clone" => Message::Action(crate::actions::Action::Clone),
             // MERGECRAFT_SHOT_REBASE_BASE=<sha> rebases onto that commit instead of the root.
             "rebase" => Message::OpenRebase(
