@@ -1092,6 +1092,8 @@ pub struct App {
     /// The command whose key is being recorded in Settings › Keyboard shortcuts, and which of
     /// its keys it replaces (`None`: a key is added).
     pub recording: Option<(String, Option<usize>)>,
+    /// The command palette is open: it lists the commands of the menu bar to search.
+    pub palette: bool,
     next_id: u64,
     pub(crate) config_dir: PathBuf,
     pub(crate) store: RepoStore,
@@ -1365,6 +1367,20 @@ pub enum Message {
     FileTextLoaded(Answer<String>),
     Reveal(String),
     OpenFile(String),
+    /// Opens a web page in the browser.
+    OpenLink(String),
+    /// Opens a file or folder of the current repository in the chosen editor.
+    OpenInEditor(String),
+    /// Opens a terminal in this folder.
+    OpenTerminal(String),
+    /// A program was started, or why it couldn't be.
+    Launched(Result<(), String>),
+    SetEditorCommand(String),
+    SetTerminalCommand(String),
+    /// Opens the settings on one page.
+    OpenSettingsAt(SettingsPage),
+    /// Opens or closes the command palette.
+    Palette(bool),
     Instance(String),
     Watched(String, WatchEvent),
     Key(Key, Modifiers),
@@ -1496,6 +1512,7 @@ impl App {
             git_config: GitConfigState::default(),
             settings_page: SettingsPage::default(),
             recording: None,
+            palette: false,
             next_id: 1,
             config_dir: store.dir(),
             store,
@@ -2943,6 +2960,17 @@ impl App {
                 self.settings_page = page;
                 Task::none()
             }
+            Message::Palette(open) => {
+                self.palette = open;
+                if open {
+                    self.menu = None;
+                }
+                Task::none()
+            }
+            Message::OpenSettingsAt(page) => {
+                self.settings_page = page;
+                self.update(Message::OpenSettings)
+            }
             Message::GitConfigScope(here) => self.load_git_config(here),
             Message::GitConfigLoaded(here, result) => {
                 if self.git_config.here == here {
@@ -3431,6 +3459,66 @@ impl App {
                         Some(error.to_string()),
                     );
                 }
+                Task::none()
+            }
+            Message::OpenLink(url) => {
+                if let Err(error) = opener::open_browser(&url) {
+                    self.toast(
+                        ToastKind::Error,
+                        "Could not open the link",
+                        Some(error.to_string()),
+                    );
+                }
+                Task::none()
+            }
+            Message::OpenInEditor(path) => {
+                let Some(repo) = self.current().map(|tab| tab.path.clone()) else {
+                    return Task::none();
+                };
+                let command = self.settings.tools.editor.clone();
+                let file = (path != repo).then_some(path);
+                Task::perform(
+                    async move {
+                        mergecraft_core::launch::plan(&command, &repo, file.as_deref(), true)
+                            .and_then(|words| mergecraft_core::launch::start(&words, &repo, false))
+                            .map_err(|error| error.to_string())
+                    },
+                    Message::Launched,
+                )
+            }
+            Message::OpenTerminal(folder) => {
+                let command = self.settings.tools.terminal.clone();
+                Task::perform(
+                    async move {
+                        let words = if command.trim().is_empty() {
+                            mergecraft_core::launch::default_terminal(&folder).ok_or_else(|| {
+                                tr("No terminal was found; choose one in Settings › External tools")
+                                    .to_owned()
+                            })?
+                        } else {
+                            mergecraft_core::launch::plan(&command, &folder, None, false)
+                                .map_err(|error| error.to_string())?
+                        };
+                        mergecraft_core::launch::start(&words, &folder, true)
+                            .map_err(|error| error.to_string())
+                    },
+                    Message::Launched,
+                )
+            }
+            Message::Launched(result) => {
+                if let Err(error) = result {
+                    self.toast(ToastKind::Error, "Could not start the program", Some(error));
+                }
+                Task::none()
+            }
+            Message::SetEditorCommand(command) => {
+                self.settings.tools.editor = command;
+                self.save_settings();
+                Task::none()
+            }
+            Message::SetTerminalCommand(command) => {
+                self.settings.tools.terminal = command;
+                self.save_settings();
                 Task::none()
             }
             Message::Watched(path, WatchEvent::Changed { git, at, .. }) => {
@@ -5329,6 +5417,15 @@ impl App {
             "zoom.out" => Message::Zoom(1.0 / 1.1),
             "zoom.reset" => Message::Zoom(0.0),
             "window.fullscreen" => Message::Window(WindowAction::ToggleFullscreen),
+            "palette" => Message::Palette(true),
+            "repo.terminal" => Message::OpenTerminal(self.current()?.path.clone()),
+            // Without an editor, the key does what its menu entry offers: choosing one.
+            "repo.editor"
+                if mergecraft_core::launch::program_name(&self.settings.tools.editor).is_none() =>
+            {
+                Message::OpenSettingsAt(SettingsPage::Tools)
+            }
+            "repo.editor" => Message::OpenInEditor(self.current()?.path.clone()),
             _ => return None,
         })
     }
@@ -5374,6 +5471,13 @@ impl App {
     fn key(&mut self, key: Key, modifiers: Modifiers) -> Task<Message> {
         if self.recording.is_some() {
             return self.record_key(key, modifiers);
+        }
+        // The palette's field takes the typing; Escape closes it.
+        if self.palette {
+            if key == Key::Escape {
+                self.palette = false;
+            }
+            return Task::none();
         }
         if key == Key::Escape {
             if self.menu.take().is_some() {

@@ -258,6 +258,14 @@ pub fn set_child_env(env: ChildEnv) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = env;
 }
 
+/// The changes made to git's environment, for other programs MergeCraft starts.
+pub fn child_env() -> ChildEnv {
+    CHILD_ENV
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
 fn apply_child_env(command: &mut Command) {
     let env = CHILD_ENV
         .read()

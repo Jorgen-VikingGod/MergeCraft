@@ -6,7 +6,9 @@ use mergecraft_core::{ops, queries};
 
 use crate::task::Task;
 
-use crate::app::{App, Area, Effect, Message, PatchOf, Pick, RepoTab, ToastKind, View};
+use crate::app::{
+    App, Area, Effect, Message, PatchOf, Pick, RepoTab, SettingsPage, ToastKind, View,
+};
 use crate::command::Command;
 use crate::form::{Field, Form, Values};
 use crate::i18n::{tr, trf};
@@ -22,6 +24,8 @@ pub enum Action {
     StashFiles(Vec<String>),
     DropStash(String),
     RenameStash(String),
+    /// `git stash branch`: by the stash's commit.
+    StashBranch(String),
     /// Adds a working tree; `start` is the branch or commit it begins at.
     AddWorktree(Option<String>),
     RemoveWorktree(String),
@@ -54,6 +58,14 @@ pub enum Action {
     Maintenance,
     LockWorktree(String),
     RemoveSubmodule(String),
+    GitFlowInit,
+    GitFlowStart(mergecraft_core::model::FlowKind),
+    /// Finishes this feature, release or hotfix branch.
+    GitFlowFinish(String),
+    /// Asks for a new URL of the submodule at this path, once its current one is read.
+    SubmoduleSetUrl(String),
+    SubmoduleUrlLoaded(String, Result<Option<String>, String>),
+    LfsPrune,
     /// Asks for patterns for LFS to store, with this one filled in.
     LfsTrack(String),
     LfsUntrack(String),
@@ -438,6 +450,23 @@ impl App {
                     .field(Field::text("message", "Message", &stash.message).required()),
                 )
             }
+            Action::StashBranch(id) => {
+                let Some(stash) = tab.refs.stashes.iter().find(|stash| stash.name == id || stash.sha == id) else {
+                    return Task::none();
+                };
+                let id = stash.sha.clone();
+                self.ask(
+                    Form::new("New branch from stash", "Create branch", move |values: &Values| {
+                        let name = values.text("name").split_whitespace().collect::<Vec<_>>().join("-");
+                        run(Command::StashBranch { id: id.clone(), name })
+                    })
+                    .message(&trf(
+                        "Checks out a new branch at the commit “{message}” was made on, applies the stash there and drops it. On that commit it applies without conflicts.",
+                        &[("message", &stash.message)],
+                    ))
+                    .field(Field::text("name", "Branch name", "").required().hint("feature/my-change")),
+                )
+            }
             Action::AddWorktree(start) => {
                 let parent = std::path::Path::new(&tab.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
                 let suggested = join_path(&parent, &format!("{}-worktree", tab.name));
@@ -466,13 +495,28 @@ impl App {
                 .field(Field::text("branch", "New branch", "").hint(&hint));
                 self.ask(form)
             }
-            Action::RemoveWorktree(path) => self.ask(Form::confirm(
-                "Remove worktree",
-                &trf("Delete the working folder “{path}”? Uncommitted changes in it are lost.", &[("path", &path)]),
-                "Remove",
-                true,
-                run(Command::WorktreeRemove { path, force: true }),
-            )),
+            Action::RemoveWorktree(path) => {
+                let branch = tab.refs.worktrees.iter().find(|tree| tree.path == path).and_then(|tree| tree.branch.clone());
+                let target = path.clone();
+                let kept = branch.clone();
+                let mut form = Form::new("Remove worktree", "Remove", move |values: &Values| {
+                    run(Command::WorktreeRemove {
+                        path: target.clone(),
+                        force: true,
+                        branch: kept.clone().filter(|_| values.check("branch")),
+                    })
+                })
+                .message(&trf("Delete the working folder “{path}”? Uncommitted changes in it are lost.", &[("path", &path)]))
+                .danger();
+                if let Some(branch) = branch {
+                    form = form.field(Field::check(
+                        "branch",
+                        &trf("Also delete the branch {branch} (only if it is merged)", &[("branch", &branch)]),
+                        false,
+                    ));
+                }
+                self.ask(form)
+            }
             Action::NewBranch { start, label } => {
                 let based = label.or_else(|| start.as_deref().map(|sha| short_sha(sha).to_owned())).unwrap_or(head);
                 let form = Form::new("New branch", "Create branch", move |values: &Values| {
@@ -689,6 +733,138 @@ impl App {
                 "Remove",
                 true,
                 run(Command::SubmoduleRemove { path }),
+            )),
+            Action::SubmoduleSetUrl(path) => {
+                let repo = tab.path.clone();
+                Task::perform(
+                    async move {
+                        let url = queries::submodule_url(&repo, &path).await.map_err(|error| error.to_string());
+                        (path, url)
+                    },
+                    |(path, url)| act(Action::SubmoduleUrlLoaded(path, url)),
+                )
+            }
+            Action::SubmoduleUrlLoaded(path, url) => {
+                let url = match url {
+                    Ok(url) => url.unwrap_or_default(),
+                    Err(error) => return self.fail("Could not read the submodule's URL", error),
+                };
+                let target = path.clone();
+                self.ask(
+                    Form::new("Change submodule URL", "Save", move |values: &Values| {
+                        run(Command::SubmoduleSetUrl { path: target.clone(), url: values.text("url") })
+                    })
+                    .message(&trf(
+                        "Where {path} is fetched from, such as after its repository moved. The change goes into .gitmodules, staged for you to commit.",
+                        &[("path", &path)],
+                    ))
+                    .field(Field::text("url", "URL", &url).required().hint("https://… or git@…")),
+                )
+            }
+            Action::GitFlowInit => {
+                let has = |name: &str| tab.refs.local.iter().any(|branch| branch.name == name);
+                let flow = tab.refs.gitflow.clone().unwrap_or_else(|| {
+                    let main = ["main", "master"]
+                        .into_iter()
+                        .find(|name| has(name))
+                        .map(str::to_owned)
+                        .or_else(|| current.clone())
+                        .unwrap_or_else(|| "main".to_owned());
+                    mergecraft_core::model::GitFlow { main, ..Default::default() }
+                });
+                let form = Form::new("Set up git flow", "Set up", |values: &Values| {
+                    run(Command::GitFlowInit {
+                        flow: mergecraft_core::model::GitFlow {
+                            main: values.text("main").trim().to_owned(),
+                            develop: values.text("develop").trim().to_owned(),
+                            feature: values.text("feature").trim().to_owned(),
+                            release: values.text("release").trim().to_owned(),
+                            hotfix: values.text("hotfix").trim().to_owned(),
+                            version_tag: values.text("tag").trim().to_owned(),
+                        },
+                    })
+                })
+                .message("Work is collected on the develop branch, and each release goes to the main one. Features, releases and hotfixes are branches of their own, named with these prefixes. The settings are kept where the git flow command keeps them.")
+                .field(Field::text("main", "Main branch (releases)", &flow.main).required())
+                .field(Field::text("develop", "Develop branch", &flow.develop).required().hint("Made from the main branch if it doesn't exist"))
+                .field(Field::text("feature", "Feature prefix", &flow.feature).required())
+                .field(Field::text("release", "Release prefix", &flow.release).required())
+                .field(Field::text("hotfix", "Hotfix prefix", &flow.hotfix).required())
+                .field(Field::text("tag", "Tag prefix of releases", &flow.version_tag).hint("Such as v; optional"));
+                self.ask(form)
+            }
+            Action::GitFlowStart(kind) => {
+                use mergecraft_core::model::FlowKind;
+                let Some(flow) = tab.refs.gitflow.clone() else {
+                    return Task::none();
+                };
+                let (title, hint) = match kind {
+                    FlowKind::Feature => ("Start feature", "login-page"),
+                    FlowKind::Release => ("Start release", "1.2.0"),
+                    FlowKind::Hotfix => ("Start hotfix", "1.2.1"),
+                };
+                let form = Form::new(title, "Start", move |values: &Values| {
+                    let name = values.text("name").split_whitespace().collect::<Vec<_>>().join("-");
+                    run(Command::GitFlowStart { kind, name })
+                })
+                .message(&trf(
+                    "Checks out a new branch {prefix}… from {base}.",
+                    &[("prefix", flow.prefix(kind)), ("base", flow.base(kind))],
+                ))
+                .field(Field::text("name", "Name", "").required().hint(hint));
+                self.ask(form)
+            }
+            Action::GitFlowFinish(branch) => {
+                use mergecraft_core::model::FlowKind;
+                let Some(flow) = tab.refs.gitflow.clone() else {
+                    return Task::none();
+                };
+                let Some((kind, name)) = flow.kind_of(&branch).map(|(kind, name)| (kind, name.to_owned())) else {
+                    return Task::none();
+                };
+                let target = branch.clone();
+                let tag = format!("{}{name}", flow.version_tag);
+                let values = [("branch", branch.as_str()), ("main", flow.main.as_str()), ("tag", tag.as_str()), ("develop", flow.develop.as_str())];
+                let (title, message) = match kind {
+                    FlowKind::Feature => (
+                        "Finish feature",
+                        trf("Merges {branch} into {develop} and deletes it. If the merge stops at a conflict, resolve and commit it, then finish again.", &values),
+                    ),
+                    FlowKind::Release => (
+                        "Finish release",
+                        trf("Merges {branch} into {main}, tags it {tag} there, merges it into {develop} and deletes it. If a merge stops at a conflict, resolve and commit it, then finish again: what is done already is skipped.", &values),
+                    ),
+                    FlowKind::Hotfix => (
+                        "Finish hotfix",
+                        trf("Merges {branch} into {main}, tags it {tag} there, merges it into {develop} and deletes it. If a merge stops at a conflict, resolve and commit it, then finish again: what is done already is skipped.", &values),
+                    ),
+                };
+                let mut form = Form::new(title, "Finish", move |values: &Values| {
+                    run(Command::GitFlowFinish {
+                        branch: target.clone(),
+                        options: ops::FinishOptions {
+                            tag_message: values.opt("tag"),
+                            keep_branch: values.check("keep"),
+                        },
+                    })
+                })
+                .message(&message);
+                if kind != FlowKind::Feature {
+                    let default = match kind {
+                        FlowKind::Hotfix => format!("Hotfix {name}"),
+                        _ => format!("Release {name}"),
+                    };
+                    form = form.field(Field::text("tag", "Tag message", &default));
+                }
+                form = form.field(Field::check("keep", "Keep the branch", false));
+                self.ask(form)
+            }
+            Action::LfsPrune => self.ask(Form::confirm(
+                "Delete unneeded LFS copies",
+                "Delete the local copies of LFS files that neither the checkout nor recent commits need and that are already on the remote? Git LFS downloads them again when they are needed.",
+                "Delete",
+                false,
+                run(Command::LfsPrune),
             )),
             Action::RangeDiff => {
                 let upstream = tab.status.as_ref().and_then(|status| status.branch.upstream.clone());
@@ -1325,6 +1501,7 @@ impl App {
                         "Update (check out its recorded commit)",
                         run(Command::SubmoduleUpdate { path: path.clone() }),
                     ),
+                    MenuItem::entry("Change URL…", act(Action::SubmoduleSetUrl(path.clone()))),
                     MenuItem::Separator,
                     MenuItem::entry("Copy path", Message::Copy(path.clone())),
                     MenuItem::entry(reveal_label(), Message::Reveal(full)),
@@ -1363,7 +1540,6 @@ impl App {
                     .iter()
                     .find(|stash| stash.name == *name)
                     .map_or_else(|| name.clone(), |stash| stash.sha.clone());
-                let name = name.clone();
                 self.menu_at_cursor(vec![
                     MenuItem::entry(
                         "Apply",
@@ -1382,10 +1558,7 @@ impl App {
                     MenuItem::entry("Rename…", act(Action::RenameStash(sha.clone()))),
                     MenuItem::entry(
                         "New branch from stash…",
-                        act(Action::NewBranch {
-                            start: Some(format!("{name}^")),
-                            label: Some(name.clone()),
-                        }),
+                        act(Action::StashBranch(sha.clone())),
                     ),
                     MenuItem::danger("Drop…", act(Action::DropStash(sha))),
                 ]);
@@ -1406,6 +1579,10 @@ impl App {
                         Message::OpenPath(tree.path.clone()),
                     ),
                     MenuItem::entry("Copy path", Message::Copy(tree.path.clone())),
+                    MenuItem::entry(
+                        "Open terminal here",
+                        Message::OpenTerminal(tree.path.clone()),
+                    ),
                 ];
                 if !tree.main {
                     items.push(if tree.locked {
@@ -1441,7 +1618,7 @@ impl App {
                     .and_then(|tab| tab.refs.remotes.iter().find(|remote| remote.name == *name))
                     .map_or_else(String::new, |remote| remote.fetch_url.clone());
                 let name = name.clone();
-                self.menu_at_cursor(vec![
+                let mut items = vec![
                     MenuItem::entry(
                         trf("Fetch {name}", &[("name", &name)]),
                         run(Command::Fetch {
@@ -1456,15 +1633,23 @@ impl App {
                     MenuItem::entry("Edit…", act(Action::EditRemote(name.clone()))),
                     MenuItem::danger("Remove…", act(Action::RemoveRemote(name))),
                     MenuItem::Separator,
-                    MenuItem::entry("Copy URL", Message::Copy(url)),
-                ]);
+                    MenuItem::entry("Copy URL", Message::Copy(url.clone())),
+                ];
+                if let Some(web) = logic::WebRepo::parse(&url) {
+                    items.push(MenuItem::entry(
+                        trf("Open on {site}", &[("site", tr(web.name()))]),
+                        Message::OpenLink(web.base),
+                    ));
+                }
+                self.menu_at_cursor(items);
                 Task::none()
             }
             MenuRequest::Repository => {
                 let Some(tab) = self.current() else {
                     return Task::none();
                 };
-                let items = repository_items(tab);
+                let tools = self.tool_labels();
+                let items = repository_items(tab, &tools);
                 self.menu_at_cursor(items);
                 Task::none()
             }
@@ -1548,7 +1733,8 @@ impl App {
                     MenuItem::entry_if("Move right", index < last, Message::MoveTab(index, 1)),
                     MenuItem::Separator,
                     MenuItem::entry("Copy repository path", Message::Copy(path.clone())),
-                    MenuItem::entry(reveal_label(), Message::Reveal(path)),
+                    MenuItem::entry(reveal_label(), Message::Reveal(path.clone())),
+                    MenuItem::entry("Open terminal here", Message::OpenTerminal(path)),
                 ]);
                 Task::none()
             }
@@ -1556,7 +1742,7 @@ impl App {
     }
 
     /// The chosen diff and merge tools, as the menus name them; `None` when none is chosen.
-    fn tool_labels(&self) -> ToolLabels {
+    pub(crate) fn tool_labels(&self) -> ToolLabels {
         let chosen = &self.settings.tools;
         let label = |merge: bool, name: &str| {
             (!name.is_empty()).then(|| self.found_tools.label(merge, name))
@@ -1564,6 +1750,9 @@ impl App {
         ToolLabels {
             diff: label(false, &chosen.diff),
             merge: label(true, &chosen.merge),
+            editor: mergecraft_core::launch::program_name(&chosen.editor),
+            editor_key: self.shortcut("repo.editor"),
+            terminal_key: self.shortcut("repo.terminal"),
         }
     }
 
@@ -1623,6 +1812,7 @@ impl App {
             redo.key(self.shortcut("edit.redo")),
         ];
 
+        let tools = self.tool_labels();
         let mut repository = match tab {
             Some(tab) => {
                 let mut items = vec![
@@ -1648,7 +1838,7 @@ impl App {
                     ),
                     MenuItem::Separator,
                 ];
-                items.extend(repository_items(tab));
+                items.extend(repository_items(tab, &tools));
                 items
             }
             None => Vec::new(),
@@ -1711,6 +1901,8 @@ impl App {
             MenuItem::entry_if("Search commits", has_repo, Message::SearchFocus)
                 .key(self.shortcut("search")),
             MenuItem::entry_if("Filter history…", has_repo, act(Action::FilterHistory)),
+            MenuItem::entry("Find a command…", Message::Palette(true))
+                .key(self.shortcut("palette")),
             MenuItem::entry_if("Refresh", has_repo, Message::Refresh)
                 .key(self.shortcut("repo.refresh")),
             MenuItem::Separator,
@@ -1884,6 +2076,17 @@ fn local_ref_items(tab: &RepoTab, branch: &LocalBranch, copy_name: bool) -> Vec<
         "Set upstream…",
         act(Action::SetUpstream(name.clone())),
     )];
+    if tab
+        .refs
+        .gitflow
+        .as_ref()
+        .is_some_and(|flow| flow.kind_of(&name).is_some())
+    {
+        more.push(MenuItem::entry(
+            "Finish (git flow)…",
+            act(Action::GitFlowFinish(name.clone())),
+        ));
+    }
     // A branch checked out somewhere already can't be checked out in another worktree.
     let elsewhere = tab
         .refs
@@ -1895,6 +2098,13 @@ fn local_ref_items(tab: &RepoTab, branch: &LocalBranch, copy_name: bool) -> Vec<
             "Check out in a new worktree…",
             act(Action::AddWorktree(Some(name.clone()))),
         ));
+    }
+    if let (Some(remote), Some(upstream)) =
+        split_upstream(branch.upstream.as_deref(), &tab.refs.remotes)
+        && let Some(web) = web_repo(tab, Some(&remote))
+    {
+        more.push(MenuItem::Separator);
+        more.extend(link_items(&web, web.branch(&upstream)));
     }
     more.push(MenuItem::Separator);
     more.extend(visibility_items(tab, &format!("refs/heads/{name}")));
@@ -2005,6 +2215,10 @@ fn ref_items(tab: &RepoTab, target: &RefTarget, copy_name: bool) -> Vec<MenuItem
                 ));
             }
             let mut more = visibility_items(tab, &format!("refs/remotes/{name}"));
+            if let Some(web) = web_repo(tab, Some(&branch.remote)) {
+                more.push(MenuItem::Separator);
+                more.extend(link_items(&web, web.branch(&branch.branch)));
+            }
             if copy_name {
                 more.extend([
                     MenuItem::Separator,
@@ -2069,6 +2283,10 @@ fn ref_items(tab: &RepoTab, target: &RefTarget, copy_name: bool) -> Vec<MenuItem
                         })
                         .collect(),
                 ));
+            }
+            if let Some(web) = web_repo(tab, None) {
+                items.push(MenuItem::Separator);
+                items.extend(link_items(&web, web.tag(name)));
             }
             if copy_name {
                 items.extend([
@@ -2308,11 +2526,21 @@ fn commit_items(tab: &RepoTab, commit: &Commit, focus: Option<&RefTarget>) -> Ve
             Message::Copy(format!("{} <{}>", commit.author, commit.email)),
         ),
     ]);
+    let web = web_repo(tab, None);
+    if let Some(web) = &web {
+        copy.push(MenuItem::entry("Link", Message::Copy(web.commit(&sha))));
+    }
     items.extend([
         MenuItem::sub("Compare", compare),
         MenuItem::sub("Patch", patch),
         MenuItem::sub("Copy", copy),
     ]);
+    if let Some(web) = &web {
+        items.push(MenuItem::entry(
+            trf("Open on {site}", &[("site", tr(web.name()))]),
+            Message::OpenLink(web.commit(&sha)),
+        ));
+    }
     items
 }
 
@@ -2357,7 +2585,7 @@ pub fn commits_menu_items(tab: &RepoTab, shas: &[String]) -> Vec<MenuItem> {
     ]
 }
 
-fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
+fn repository_items(tab: &RepoTab, tools: &ToolLabels) -> Vec<MenuItem> {
     let mut items = vec![
         MenuItem::entry("Apply patch…", act(Action::ApplyPatch)),
         MenuItem::entry(
@@ -2417,6 +2645,7 @@ fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
             run(Command::UpdateSubmodules),
         ));
     }
+    items.push(MenuItem::sub("Git flow", gitflow_items(tab)));
     if let Some(lfs) = &tab.refs.lfs {
         let mut lfs_items = Vec::new();
         if !lfs.installed {
@@ -2437,6 +2666,11 @@ fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
                 !tab.refs.remotes.is_empty(),
                 Message::OpenLfsLocks,
             ),
+            MenuItem::entry_if(
+                "Delete unneeded local copies…",
+                lfs.installed,
+                act(Action::LfsPrune),
+            ),
         ]);
         items.push(MenuItem::sub("Git LFS", lfs_items));
     }
@@ -2445,6 +2679,54 @@ fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
         MenuItem::entry("Refresh", Message::Refresh),
         MenuItem::entry("Copy repository path", Message::Copy(tab.path.clone())),
         MenuItem::entry(reveal_label(), Message::Reveal(tab.path.clone())),
+        editor_item(tools, &tab.path).key(tools.editor_key),
+        MenuItem::entry(
+            "Open terminal here",
+            Message::OpenTerminal(tab.path.clone()),
+        )
+        .key(tools.terminal_key),
+    ]);
+    if let Some(web) = web_repo(tab, None) {
+        items.push(MenuItem::entry(
+            trf("Open on {site}", &[("site", tr(web.name()))]),
+            Message::OpenLink(web.base.clone()),
+        ));
+    }
+    items
+}
+
+/// Git flow's submenu: setting it up, or starting and finishing its branches.
+fn gitflow_items(tab: &RepoTab) -> Vec<MenuItem> {
+    use mergecraft_core::model::FlowKind;
+    let Some(flow) = &tab.refs.gitflow else {
+        return vec![MenuItem::entry(
+            "Set up git flow…",
+            act(Action::GitFlowInit),
+        )];
+    };
+    let mut items = vec![
+        MenuItem::entry(
+            "Start feature…",
+            act(Action::GitFlowStart(FlowKind::Feature)),
+        ),
+        MenuItem::entry(
+            "Start release…",
+            act(Action::GitFlowStart(FlowKind::Release)),
+        ),
+        MenuItem::entry("Start hotfix…", act(Action::GitFlowStart(FlowKind::Hotfix))),
+    ];
+    if let Some(current) = tab.current_branch()
+        && flow.kind_of(current).is_some()
+    {
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::entry(
+            trf("Finish {branch}…", &[("branch", current)]),
+            act(Action::GitFlowFinish(current.to_owned())),
+        ));
+    }
+    items.extend([
+        MenuItem::Separator,
+        MenuItem::entry("Change git flow settings…", act(Action::GitFlowInit)),
     ]);
     items
 }
@@ -2458,9 +2740,62 @@ fn targets(tab: &RepoTab, area: Area, path: &str) -> Vec<String> {
 }
 
 /// The chosen external tools, by the names the menus show.
-struct ToolLabels {
+pub(crate) struct ToolLabels {
     diff: Option<String>,
     merge: Option<String>,
+    editor: Option<String>,
+    /// The keys that open the repository in the editor and a terminal in it.
+    editor_key: Option<craft_keymap::Chord>,
+    terminal_key: Option<craft_keymap::Chord>,
+}
+
+/// "Open in code" for a file or folder, or a way to choose an editor when there is none yet.
+fn editor_item(tools: &ToolLabels, path: &str) -> MenuItem {
+    match &tools.editor {
+        Some(editor) => MenuItem::entry(
+            trf("Open in {tool}", &[("tool", editor)]),
+            Message::OpenInEditor(path.to_owned()),
+        ),
+        None => MenuItem::entry(
+            "Choose an editor…",
+            Message::OpenSettingsAt(SettingsPage::Tools),
+        ),
+    }
+}
+
+/// The web page of a remote, or of the remote the current branch tracks (else `origin`, else
+/// the first one).
+fn web_repo(tab: &RepoTab, remote: Option<&str>) -> Option<logic::WebRepo> {
+    let remotes = &tab.refs.remotes;
+    let tracked = tab
+        .refs
+        .local
+        .iter()
+        .find(|branch| branch.current)
+        .and_then(|branch| branch.upstream.as_deref())
+        .and_then(|upstream| {
+            remotes
+                .iter()
+                .find(|remote| upstream.starts_with(&format!("{}/", remote.name)))
+        });
+    let chosen = match remote {
+        Some(name) => remotes.iter().find(|remote| remote.name == name),
+        None => tracked
+            .or_else(|| remotes.iter().find(|remote| remote.name == "origin"))
+            .or_else(|| remotes.first()),
+    };
+    logic::WebRepo::parse(&chosen?.fetch_url)
+}
+
+/// "Open on GitHub" and "Copy link" for one page of the repository's website.
+fn link_items(web: &logic::WebRepo, url: String) -> [MenuItem; 2] {
+    [
+        MenuItem::entry(
+            trf("Open on {site}", &[("site", tr(web.name()))]),
+            Message::OpenLink(url.clone()),
+        ),
+        MenuItem::entry("Copy link", Message::Copy(url)),
+    ]
 }
 
 /// "Open in KDiff3" for a file's change, or a way to choose a tool when there is none yet.
@@ -2479,7 +2814,10 @@ fn diff_tool_item(
                 target,
             },
         ),
-        None => MenuItem::entry("Choose a diff tool…", Message::OpenSettings),
+        None => MenuItem::entry(
+            "Choose a diff tool…",
+            Message::OpenSettingsAt(SettingsPage::Tools),
+        ),
     }
 }
 
@@ -2719,6 +3057,14 @@ fn file_menu_items(
             ));
         }
         let new = file_in(Area::Unstaged).is_some_and(|file| file.status == "?");
+        if !new && !tab.refs.remotes.is_empty() && logic::lfs_stores(path, &lfs.patterns) {
+            lfs_items.push(MenuItem::entry(
+                "Download this file from LFS",
+                run(Command::LfsPullFile {
+                    path: path.to_owned(),
+                }),
+            ));
+        }
         if !new && lfs.patterns.iter().any(|pattern| pattern.lockable) {
             lfs_items.extend([
                 MenuItem::entry(
@@ -2742,9 +3088,15 @@ fn file_menu_items(
             items.extend(lfs_items);
         }
     }
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::entry(
+        "Open file",
+        Message::OpenFile(full.clone()),
+    ));
+    if rev.is_none() && tools.editor.is_some() {
+        items.push(editor_item(tools, &full));
+    }
     items.extend([
-        MenuItem::Separator,
-        MenuItem::entry("Open file", Message::OpenFile(full.clone())),
         MenuItem::entry(reveal_label(), Message::Reveal(full.clone())),
         MenuItem::entry("Copy path", Message::Copy(path.to_owned())),
         MenuItem::entry("Copy full path", Message::Copy(full)),

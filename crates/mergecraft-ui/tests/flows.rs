@@ -2195,7 +2195,7 @@ async fn only_the_picked_name_is_the_sidebar_selection() {
 }
 
 #[tokio::test]
-async fn a_dialog_is_as_tall_as_its_content_and_scrolls_only_past_80_percent() {
+async fn a_dialog_is_as_tall_as_its_content_and_keeps_its_buttons_in_a_short_window() {
     let f = fixture();
     let mut app = opened(&f, false).await;
     drive(
@@ -2210,15 +2210,20 @@ async fn a_dialog_is_as_tall_as_its_content_and_scrolls_only_past_80_percent() {
     let title = shown.find("Delete branch").unwrap().top();
     let button = shown.find("Cancel").unwrap().bottom();
     assert!(button > title + 60.0, "the buttons follow the content");
-    // In a window too short for it, the dialog is capped and scrolls: the end is out of view.
-    drive(&mut app, Message::WindowResized(vec2(1280.0, 160.0))).await;
-    let short = Screen::sized(vec2(1280.0, 160.0));
-    short.frame(&app, Vec::new());
+    assert!(shown.has("Force delete"), "the whole content is shown");
+    // In a window too short for it, the body scrolls: its end is out of view, while the title
+    // row and the buttons in the footer stay.
+    drive(&mut app, Message::WindowResized(vec2(1280.0, 110.0))).await;
+    let short = Screen::sized(vec2(1280.0, 110.0));
+    for _ in 0..4 {
+        short.frame(&app, Vec::new());
+    }
     let shown = short.frame(&app, Vec::new());
-    assert!(shown.has("Delete branch"), "the start is shown");
+    assert!(shown.has("Delete branch"), "the title is shown");
+    assert!(shown.has("Cancel"), "the buttons stay in reach");
     assert!(
-        !shown.has("Cancel"),
-        "and the buttons are reached by scrolling"
+        !shown.has("Force delete"),
+        "and the end of the body is reached by scrolling"
     );
 }
 
@@ -3501,6 +3506,25 @@ async fn a_submodule_is_added_and_removed_from_its_menu() {
     )
     .await;
     let items = app.menu.as_ref().unwrap().items.clone();
+    // Its URL changes first, from the same menu: the dialog starts with the current one.
+    let Some(Some(change)) = find_entry(&items, "Change URL…") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, change).await;
+    let form = app.form.as_ref().expect("the URL dialog");
+    assert_eq!(form.title, "Change submodule URL");
+    assert_eq!(form.values().text("url"), library.to_string_lossy());
+    drive(
+        &mut app,
+        Message::FormText(0, "https://example.com/lib.git".into()),
+    )
+    .await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(
+        f.git(&["config", "-f", ".gitmodules", "submodule.vendor/lib.url"])
+            .trim(),
+        "https://example.com/lib.git"
+    );
     let Some(Some(remove)) = find_entry(&items, "Remove…") else {
         panic!("{:?}", labels(&items))
     };
@@ -4485,4 +4509,417 @@ async fn a_tab_whose_history_changed_behind_another_still_shows_a_commit() {
     let tab = app.current().unwrap();
     assert_eq!(tab.detail.as_ref().map(|d| &d.sha), tab.selected.as_ref());
     assert!(tab.commit_pane.diff.is_some());
+}
+
+#[tokio::test]
+async fn a_stash_becomes_a_branch_from_its_menu() {
+    let f = fixture();
+    f.write("a.txt", "stashed\n");
+    f.git(&["stash", "push", "-q", "-m", "my work"]);
+    f.commit("a.txt", "moved on\n", "main moved on");
+    let mut app = opened(&f, false).await;
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::Stash("stash@{0}".into())),
+    )
+    .await;
+    let menu = app.menu.as_ref().expect("the stash menu").items.clone();
+    let Some(Some(branch)) = find_entry(&menu, "New branch from stash…") else {
+        panic!("{:?}", labels(&menu))
+    };
+    drive(&mut app, branch).await;
+    assert_eq!(app.form.as_ref().unwrap().title, "New branch from stash");
+    drive(&mut app, Message::FormText(0, "my work".into())).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "my-work");
+    assert_eq!(f.read("a.txt"), "stashed\n");
+    assert!(f.git(&["stash", "list"]).is_empty());
+    assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}
+
+#[tokio::test]
+async fn a_worktree_is_removed_with_its_branch() {
+    let f = fixture();
+    let place = f.root.join("tree-two");
+    git(
+        &f.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "done-here",
+            place.to_str().unwrap(),
+        ],
+    );
+    let mut app = opened(&f, false).await;
+    let path = app
+        .current()
+        .unwrap()
+        .refs
+        .worktrees
+        .iter()
+        .find(|tree| tree.path.ends_with("tree-two"))
+        .unwrap()
+        .path
+        .clone();
+    drive(&mut app, Message::Action(Action::RemoveWorktree(path))).await;
+    let form = app.form.as_ref().unwrap();
+    assert_eq!(form.fields.len(), 1, "the branch checkbox");
+    assert!(!form.values().check("branch"), "off unless asked");
+    drive(&mut app, Message::FormCheck(0, true)).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert!(!place.exists());
+    assert!(f.git(&["branch", "--list", "done-here"]).is_empty());
+    assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}
+
+#[tokio::test]
+async fn an_unmerged_branch_stays_when_its_worktree_is_removed() {
+    let f = fixture();
+    let place = f.root.join("tree-three");
+    git(
+        &f.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "unfinished",
+            place.to_str().unwrap(),
+        ],
+    );
+    git(
+        &place,
+        &["commit", "-q", "--allow-empty", "-m", "only here"],
+    );
+    let mut app = opened(&f, false).await;
+    let path = place.to_string_lossy().into_owned();
+    let path = app
+        .current()
+        .unwrap()
+        .refs
+        .worktrees
+        .iter()
+        .find(|tree| tree.path.ends_with("tree-three"))
+        .map_or(path, |tree| tree.path.clone());
+    drive(&mut app, Message::Action(Action::RemoveWorktree(path))).await;
+    drive(&mut app, Message::FormCheck(0, true)).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert!(!place.exists(), "the folder goes");
+    assert!(
+        !f.git(&["branch", "--list", "unfinished"]).is_empty(),
+        "its commit is kept on the branch"
+    );
+    assert!(toast_kinds(&app).contains(&ToastKind::Error));
+}
+
+#[tokio::test]
+async fn an_lfs_file_has_a_download_entry_and_copies_are_pruned() {
+    let f = fixture();
+    if mergecraft_core::queries::lfs(&f.repo)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        eprintln!("git-lfs isn't installed; skipping");
+        return;
+    }
+    f.git(&["lfs", "install", "--local"]);
+    f.git(&["lfs", "track", "*.bin"]);
+    f.commit("data.bin", "binary\n", "data");
+    f.git(&["remote", "add", "origin", "https://example.com/repo.git"]);
+    let mut app = opened(&f, false).await;
+    let menu = |path: &str| MenuRequest::File {
+        area: None,
+        path: path.into(),
+        rev: None,
+    };
+    drive(&mut app, Message::OpenMenu(menu("data.bin"))).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(
+        matches!(
+            find_entry(&items, "Download this file from LFS"),
+            Some(Some(_))
+        ),
+        "{:?}",
+        labels(&items)
+    );
+    drive(&mut app, Message::OpenMenu(menu("a.txt"))).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(find_entry(&items, "Download this file from LFS").is_none());
+
+    drive(&mut app, Message::Action(Action::LfsPrune)).await;
+    assert_eq!(
+        app.form.as_ref().unwrap().title,
+        "Delete unneeded LFS copies"
+    );
+    drive(&mut app, Message::FormSubmit).await;
+    let toasts: Vec<_> = app.toasts.iter().map(|toast| &toast.message).collect();
+    assert!(
+        toast_kinds(&app).contains(&ToastKind::Success),
+        "{toasts:?}"
+    );
+}
+
+/// Waits up to twenty seconds for a program MergeCraft started to leave its mark.
+fn appears(path: &Path) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !path.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    path.exists()
+}
+
+#[tokio::test]
+async fn files_and_the_repository_open_in_the_chosen_editor_and_terminal() {
+    let f = fixture();
+    let mut app = opened(&f, false).await;
+    // Without an editor, the menus offer to choose one instead.
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(matches!(
+        find_entry(&items, "Choose an editor…"),
+        Some(Some(Message::OpenSettingsAt(_)))
+    ));
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::File {
+            area: None,
+            path: "a.txt".into(),
+            rev: None,
+        }),
+    )
+    .await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(
+        !labels(&items).iter().any(|label| label.contains("editor")),
+        "no editor entry on every file: {:?}",
+        labels(&items)
+    );
+
+    // Ctrl+Shift+E then opens the page where one is chosen.
+    drive(
+        &mut app,
+        Message::Key(egui::Key::E, Modifiers::COMMAND | Modifiers::SHIFT),
+    )
+    .await;
+    assert_eq!(app.settings_page, mergecraft_ui::app::SettingsPage::Tools);
+    drive(&mut app, Message::OverlayClose).await;
+
+    // git stands in for an editor and a terminal: what it makes shows that it ran, where.
+    drive(&mut app, Message::SetEditorCommand("git init -q".into())).await;
+    let full = f
+        .path
+        .join("opened-by-editor")
+        .to_string_lossy()
+        .into_owned();
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(
+        matches!(find_entry(&items, "Open in git"), Some(Some(_))),
+        "{:?}",
+        labels(&items)
+    );
+    drive(&mut app, Message::OpenInEditor(full)).await;
+    assert!(appears(&f.path.join("opened-by-editor/.git")));
+
+    drive(
+        &mut app,
+        Message::SetTerminalCommand("git init -q \"made by terminal\"".into()),
+    )
+    .await;
+    drive(&mut app, Message::OpenMenu(MenuRequest::Tab(0))).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    let Some(Some(terminal)) = find_entry(&items, "Open terminal here") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, terminal).await;
+    assert!(
+        appears(&f.path.join("made by terminal/.git")),
+        "in the repository"
+    );
+
+    // Ctrl+Shift+T does the same, and the Repository menu shows that key.
+    std::fs::remove_dir_all(f.path.join("made by terminal")).unwrap();
+    drive(
+        &mut app,
+        Message::Key(egui::Key::T, Modifiers::COMMAND | Modifiers::SHIFT),
+    )
+    .await;
+    assert!(
+        appears(&f.path.join("made by terminal/.git")),
+        "from its key"
+    );
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    for label in ["Open terminal here", "Open in git"] {
+        assert!(
+            items.iter().any(|item| matches!(
+                item,
+                MenuItem::Entry { shortcut: Some(_), .. } if item.label() == Some(label)
+            )),
+            "{label} shows its key"
+        );
+    }
+
+    // A program that isn't there says so.
+    drive(
+        &mut app,
+        Message::SetTerminalCommand("no-such-terminal-anywhere".into()),
+    )
+    .await;
+    drive(&mut app, Message::OpenTerminal(f.repo.clone())).await;
+    assert!(toast_kinds(&app).contains(&ToastKind::Error));
+
+    // The settings page has both fields.
+    drive(
+        &mut app,
+        Message::OpenSettingsAt(mergecraft_ui::app::SettingsPage::Tools),
+    )
+    .await;
+    let screen = Screen::new().show(&app);
+    assert!(screen.has("Editor") && screen.has("Terminal"));
+}
+
+#[tokio::test]
+async fn commits_branches_and_tags_link_to_the_remotes_website() {
+    /// Whether an entry, in a submenu or not, sends this message.
+    fn sends(items: &[MenuItem], wanted: &dyn Fn(&Message) -> bool) -> bool {
+        items.iter().any(|item| match item {
+            MenuItem::Entry {
+                message: Some(message),
+                ..
+            } => wanted(message),
+            MenuItem::Sub { children, .. } => sends(children, wanted),
+            _ => false,
+        })
+    }
+    let opens = |items: &[MenuItem], url: String| {
+        sends(
+            items,
+            &|message| matches!(message, Message::OpenLink(to) if *to == url),
+        )
+    };
+    let f = fixture();
+    f.git(&["remote", "add", "origin", "git@github.com:owner/demo.git"]);
+    f.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    f.git(&["branch", "-q", "-u", "origin/main"]);
+    let mut app = opened(&f, false).await;
+    let head = f.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let tab = app.current().unwrap();
+    let commit = tab
+        .commits
+        .iter()
+        .find(|commit| commit.sha == head)
+        .unwrap()
+        .clone();
+    let base = "https://github.com/owner/demo";
+    let items = commit_menu_items(tab, &commit, None);
+    let link = format!("{base}/commit/{head}");
+    assert!(opens(&items, link.clone()), "{:?}", labels(&items));
+    assert!(matches!(
+        find_entry(&items, "Link"),
+        Some(Some(Message::Copy(url))) if url == link
+    ));
+    let items = commit_menu_items(tab, &commit, Some(&RefTarget::Local("main".into())));
+    assert!(
+        opens(&items, format!("{base}/tree/main")),
+        "the upstream branch"
+    );
+    let items = commit_menu_items(tab, &commit, Some(&RefTarget::Tag("v1.0".into())));
+    assert!(opens(&items, format!("{base}/releases/tag/v1.0")));
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::Remote("origin".into())),
+    )
+    .await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(opens(&items, base.to_owned()));
+}
+
+#[tokio::test]
+async fn git_flow_is_set_up_and_a_feature_started_and_finished_from_the_menus() {
+    let f = fixture();
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    let Some(Some(setup)) = find_entry(&items, "Set up git flow…") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, setup).await;
+    let form = app.form.as_ref().unwrap();
+    assert_eq!(form.title, "Set up git flow");
+    assert_eq!(form.values().text("main"), "main", "the main branch found");
+    assert_eq!(form.values().text("develop"), "develop");
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(
+        f.git(&["config", "gitflow.branch.develop"]).trim(),
+        "develop"
+    );
+    assert!(
+        app.current().unwrap().refs.gitflow.is_some(),
+        "read with the refs"
+    );
+
+    drive(
+        &mut app,
+        Message::Action(Action::GitFlowStart(
+            mergecraft_core::model::FlowKind::Feature,
+        )),
+    )
+    .await;
+    drive(&mut app, Message::FormText(0, "new menu".into())).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(
+        f.git(&["branch", "--show-current"]).trim(),
+        "feature/new-menu"
+    );
+    f.commit("menu.txt", "menu\n", "add the menu");
+    drive(&mut app, Message::Refresh).await;
+
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    let Some(Some(finish)) = find_entry(&items, "Finish feature/new-menu…") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, finish).await;
+    assert_eq!(app.form.as_ref().unwrap().title, "Finish feature");
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "develop");
+    assert!(f.git(&["branch", "--list", "feature/new-menu"]).is_empty());
+    assert_eq!(f.read("menu.txt"), "menu\n");
+    assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}
+
+#[tokio::test]
+async fn the_command_palette_opens_from_its_keys_and_the_view_menu_and_escape_closes_it() {
+    let f = fixture();
+    let mut app = opened(&f, true).await;
+    drive(&mut app, Message::Key(egui::Key::F1, Modifiers::NONE)).await;
+    assert!(app.palette, "F1 opens the palette");
+    // The box names itself for assistive technology; what is drawn is its search field.
+    assert!(Screen::new().show(&app).has("Search commands"));
+    drive(&mut app, Message::Key(egui::Key::Escape, Modifiers::NONE)).await;
+    assert!(!app.palette, "Escape closes it");
+
+    drive(
+        &mut app,
+        Message::Key(egui::Key::P, Modifiers::COMMAND | Modifiers::SHIFT),
+    )
+    .await;
+    assert!(app.palette, "Ctrl+Shift+P opens it too");
+    drive(&mut app, Message::Palette(false)).await;
+
+    let menus = app.bar_menus();
+    let (_, view) = menus.iter().find(|(title, _)| *title == "View").unwrap();
+    let entry = view
+        .iter()
+        .find(|item| item.label() == Some("Find a command…"))
+        .expect("the View menu offers the palette");
+    let MenuItem::Entry { message, .. } = entry else {
+        panic!("an entry");
+    };
+    drive(&mut app, message.clone().unwrap()).await;
+    assert!(app.palette);
 }

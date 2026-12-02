@@ -264,6 +264,112 @@ pub struct Refs {
     /// Git LFS as this repository sees it; `None` when git-lfs isn't installed.
     #[serde(default)]
     pub lfs: Option<Lfs>,
+    /// Git flow's branches and prefixes; `None` until it is set up here.
+    #[serde(default)]
+    pub gitflow: Option<GitFlow>,
+}
+
+/// The kinds of branch git flow starts and finishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlowKind {
+    Feature,
+    Release,
+    Hotfix,
+}
+
+impl FlowKind {
+    pub const ALL: [Self; 3] = [Self::Feature, Self::Release, Self::Hotfix];
+}
+
+/// Git flow's branch names and prefixes, kept where `git flow init` keeps them
+/// (`gitflow.branch.master`, `gitflow.branch.develop`, `gitflow.prefix.*`), so the command-line
+/// tool and MergeCraft agree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitFlow {
+    /// The branch releases go to.
+    pub main: String,
+    /// The branch work is collected on.
+    pub develop: String,
+    pub feature: String,
+    pub release: String,
+    pub hotfix: String,
+    /// Put before a release's name in its tag, such as `v`.
+    pub version_tag: String,
+}
+
+impl Default for GitFlow {
+    fn default() -> Self {
+        Self {
+            main: "main".to_owned(),
+            develop: "develop".to_owned(),
+            feature: "feature/".to_owned(),
+            release: "release/".to_owned(),
+            hotfix: "hotfix/".to_owned(),
+            version_tag: String::new(),
+        }
+    }
+}
+
+impl GitFlow {
+    /// The config keys and the values to give them.
+    pub fn config(&self) -> [(&'static str, &str); 6] {
+        [
+            ("gitflow.branch.master", &self.main),
+            ("gitflow.branch.develop", &self.develop),
+            ("gitflow.prefix.feature", &self.feature),
+            ("gitflow.prefix.release", &self.release),
+            ("gitflow.prefix.hotfix", &self.hotfix),
+            ("gitflow.prefix.versiontag", &self.version_tag),
+        ]
+    }
+
+    /// Read from config values; `None` when git flow isn't set up (no develop branch named).
+    pub fn from_config<'a>(value: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
+        let develop = value("gitflow.branch.develop").filter(|name| !name.is_empty())?;
+        let defaults = Self::default();
+        let or = |key: &str, default: String| value(key).map_or(default, str::to_owned);
+        Some(Self {
+            main: or("gitflow.branch.master", defaults.main),
+            develop: develop.to_owned(),
+            feature: or("gitflow.prefix.feature", defaults.feature),
+            release: or("gitflow.prefix.release", defaults.release),
+            hotfix: or("gitflow.prefix.hotfix", defaults.hotfix),
+            version_tag: or("gitflow.prefix.versiontag", defaults.version_tag),
+        })
+    }
+
+    pub fn prefix(&self, kind: FlowKind) -> &str {
+        match kind {
+            FlowKind::Feature => &self.feature,
+            FlowKind::Release => &self.release,
+            FlowKind::Hotfix => &self.hotfix,
+        }
+    }
+
+    /// What a branch is to git flow: its kind and its name after the prefix.
+    pub fn kind_of<'b>(&self, branch: &'b str) -> Option<(FlowKind, &'b str)> {
+        FlowKind::ALL.into_iter().find_map(|kind| {
+            let prefix = self.prefix(kind);
+            let name = branch.strip_prefix(prefix).filter(|_| !prefix.is_empty())?;
+            (!name.is_empty()).then_some((kind, name))
+        })
+    }
+
+    /// The branch a kind starts from: hotfixes from the released branch, the rest from develop.
+    pub fn base(&self, kind: FlowKind) -> &str {
+        match kind {
+            FlowKind::Hotfix => &self.main,
+            FlowKind::Feature | FlowKind::Release => &self.develop,
+        }
+    }
+
+    /// The branches a kind is merged into when finished, in order.
+    pub fn targets(&self, kind: FlowKind) -> Vec<&str> {
+        match kind {
+            FlowKind::Feature => vec![&self.develop],
+            FlowKind::Release | FlowKind::Hotfix => vec![&self.main, &self.develop],
+        }
+    }
 }
 
 /// Git LFS in one repository.

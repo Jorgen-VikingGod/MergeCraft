@@ -330,11 +330,15 @@ impl Default for Layout {
 
 /// The external programs chosen for diffs and conflicts, by the name git knows them by
 /// (`kdiff3`, `bc`, or a name set up as `difftool.<name>.cmd`). Empty: none chosen.
+/// `editor` and `terminal` are commands, with `$REPO` and `$FILE` standing for the paths;
+/// an empty `terminal` is one found on this computer.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tools {
     pub diff: String,
     pub merge: String,
+    pub editor: String,
+    pub terminal: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -454,9 +458,14 @@ fn parse_old(bytes: &[u8]) -> Result<Settings, String> {
 
 fn open(dir: &Path) -> SettingsStore<Settings> {
     let legacy = vec![LegacyFile {
-        path: dir.join("settings.json"),
-        // Every value of the old file was read or kept its default: nothing to report.
-        parse: |bytes| parse_old(bytes).map(|settings| (settings, Vec::new())),
+        paths: vec![dir.join("settings.json")],
+        // One slot, for settings.json. Every value of the old file was read or kept its
+        // default: nothing to report.
+        parse: |slots| match slots {
+            [Ok(Some(bytes))] => parse_old(bytes).map(|settings| (settings, Vec::new())),
+            [Err(error)] => Err(error.to_string()),
+            _ => Err("no settings.json".to_owned()),
+        },
     }];
     let (store, report) =
         SettingsStore::open_with(OpenOptions::new(Location::Dir(dir.to_path_buf())).legacy(legacy));
@@ -609,6 +618,22 @@ impl Drop for Saver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_settings_json_is_read_once_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        // Without either file, the defaults.
+        assert_eq!(
+            Settings::load(dir.path()).diff.context,
+            Settings::default().diff.context
+        );
+        let old = dir.path().join("settings.json");
+        std::fs::write(&old, r#"{"diffContext": 9, "tabs": ["/tmp/a"]}"#).unwrap();
+        let settings = Settings::load(dir.path());
+        assert_eq!(settings.diff.context, 9);
+        assert_eq!(settings.session.tabs, ["/tmp/a"]);
+        assert!(old.exists(), "the old file stays for an older build");
+    }
 
     #[test]
     fn the_saver_writes_the_newest_copy() {
