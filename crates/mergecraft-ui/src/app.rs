@@ -1365,6 +1365,18 @@ pub enum Message {
     FileTextLoaded(Answer<String>),
     Reveal(String),
     OpenFile(String),
+    /// Opens a web page in the browser.
+    OpenLink(String),
+    /// Opens a file or folder of the current repository in the chosen editor.
+    OpenInEditor(String),
+    /// Opens a terminal in this folder.
+    OpenTerminal(String),
+    /// A program was started, or why it couldn't be.
+    Launched(Result<(), String>),
+    SetEditorCommand(String),
+    SetTerminalCommand(String),
+    /// Opens the settings on one page.
+    OpenSettingsAt(SettingsPage),
     Instance(String),
     Watched(String, WatchEvent),
     Key(Key, Modifiers),
@@ -2943,6 +2955,10 @@ impl App {
                 self.settings_page = page;
                 Task::none()
             }
+            Message::OpenSettingsAt(page) => {
+                self.settings_page = page;
+                self.update(Message::OpenSettings)
+            }
             Message::GitConfigScope(here) => self.load_git_config(here),
             Message::GitConfigLoaded(here, result) => {
                 if self.git_config.here == here {
@@ -3431,6 +3447,66 @@ impl App {
                         Some(error.to_string()),
                     );
                 }
+                Task::none()
+            }
+            Message::OpenLink(url) => {
+                if let Err(error) = opener::open_browser(&url) {
+                    self.toast(
+                        ToastKind::Error,
+                        "Could not open the link",
+                        Some(error.to_string()),
+                    );
+                }
+                Task::none()
+            }
+            Message::OpenInEditor(path) => {
+                let Some(repo) = self.current().map(|tab| tab.path.clone()) else {
+                    return Task::none();
+                };
+                let command = self.settings.tools.editor.clone();
+                let file = (path != repo).then_some(path);
+                Task::perform(
+                    async move {
+                        mergecraft_core::launch::plan(&command, &repo, file.as_deref(), true)
+                            .and_then(|words| mergecraft_core::launch::start(&words, &repo, false))
+                            .map_err(|error| error.to_string())
+                    },
+                    Message::Launched,
+                )
+            }
+            Message::OpenTerminal(folder) => {
+                let command = self.settings.tools.terminal.clone();
+                Task::perform(
+                    async move {
+                        let words = if command.trim().is_empty() {
+                            mergecraft_core::launch::default_terminal(&folder).ok_or_else(|| {
+                                tr("No terminal was found; choose one in Settings › External tools")
+                                    .to_owned()
+                            })?
+                        } else {
+                            mergecraft_core::launch::plan(&command, &folder, None, false)
+                                .map_err(|error| error.to_string())?
+                        };
+                        mergecraft_core::launch::start(&words, &folder, true)
+                            .map_err(|error| error.to_string())
+                    },
+                    Message::Launched,
+                )
+            }
+            Message::Launched(result) => {
+                if let Err(error) = result {
+                    self.toast(ToastKind::Error, "Could not start the program", Some(error));
+                }
+                Task::none()
+            }
+            Message::SetEditorCommand(command) => {
+                self.settings.tools.editor = command;
+                self.save_settings();
+                Task::none()
+            }
+            Message::SetTerminalCommand(command) => {
+                self.settings.tools.terminal = command;
+                self.save_settings();
                 Task::none()
             }
             Message::Watched(path, WatchEvent::Changed { git, at, .. }) => {
@@ -5329,6 +5405,8 @@ impl App {
             "zoom.out" => Message::Zoom(1.0 / 1.1),
             "zoom.reset" => Message::Zoom(0.0),
             "window.fullscreen" => Message::Window(WindowAction::ToggleFullscreen),
+            "repo.terminal" => Message::OpenTerminal(self.current()?.path.clone()),
+            "repo.editor" => Message::OpenInEditor(self.current()?.path.clone()),
             _ => return None,
         })
     }

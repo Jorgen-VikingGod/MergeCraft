@@ -28,6 +28,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-core/src/editor.rs` | Non-interactive editor mode, used for `GIT_EDITOR` / `GIT_SEQUENCE_EDITOR` |
 | `crates/mergecraft-core/src/model.rs` | Data handed to callers |
 | `crates/mergecraft-core/src/watcher.rs` | File-system change notifications for one repository |
+| `crates/mergecraft-core/src/launch.rs` | Starting the user's editor and terminal: commands with `$REPO` / `$FILE`, split without a shell, found on git's `PATH` |
 | `crates/mergecraft-core/src/store.rs`, `repos.rs`, `paths.rs` | Recent repositories and `config_dir()`; opening repositories; path handling |
 | `crates/mergecraft-core/tests/ops.rs` | Operations against real git in throwaway repositories |
 | `crates/mergecraft-core/examples/refresh_bench.rs` | Times a refresh (status, refs and log) and counts the git processes it starts |

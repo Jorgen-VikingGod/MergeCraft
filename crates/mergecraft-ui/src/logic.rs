@@ -469,7 +469,7 @@ pub fn build_result(chunks: &[ConflictChunk], choices: &[Option<Choice>]) -> Str
 /// The commands keys can be given to: (id, English label, default keys). Keys are written as
 /// craft-keymap chords, where `Cmd` is Ctrl outside macOS. The arrow keys, Escape and the
 /// rebase editor's letters are fixed and not listed.
-pub const SHORTCUTS: [(&str, &str, &[&str]); 16] = [
+pub const SHORTCUTS: [(&str, &str, &[&str]); 18] = [
     ("view.history", "All commits", &["Cmd+1"]),
     ("view.changes", "Local changes", &["Cmd+2"]),
     ("edit.undo", "Undo the last operation", &["Cmd+Z"]),
@@ -498,6 +498,8 @@ pub const SHORTCUTS: [(&str, &str, &[&str]); 16] = [
     ("zoom.out", "Zoom out", &["Cmd+Minus"]),
     ("zoom.reset", "Actual size", &["Cmd+0"]),
     ("window.fullscreen", "Full screen", &["F11"]),
+    ("repo.terminal", "Open a terminal in the repository", &[]),
+    ("repo.editor", "Open the repository in the editor", &[]),
 ];
 
 /// A command's keys: the user's (an empty list: cleared), else its defaults.
@@ -899,6 +901,159 @@ pub fn lfs_track_suggestion(
     .then_some(pattern)
 }
 
+/// A hosting service whose web pages for commits, branches and tags MergeCraft knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Site {
+    GitHub,
+    GitLab,
+    Bitbucket,
+    Azure,
+    /// Gitea and Forgejo, such as Codeberg.
+    Gitea,
+}
+
+/// A repository's home page on its hosting service, worked out from a remote's URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebRepo {
+    pub site: Site,
+    /// `https://host/owner/name`, without `.git`.
+    pub base: String,
+}
+
+impl WebRepo {
+    /// Reads `https://`, `ssh://` and `git@host:owner/name` URLs. `None` for a host whose
+    /// pages it doesn't know, or a local path: a guessed link would lead nowhere.
+    pub fn parse(url: &str) -> Option<Self> {
+        let url = url.trim();
+        let (host, path) = if let Some((scheme, rest)) = url.split_once("://") {
+            if !matches!(scheme, "https" | "http" | "ssh" | "git") {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/')?;
+            let host = authority.rsplit('@').next()?;
+            // A web port stays; an SSH port is no web page's.
+            let host = if scheme.starts_with("http") {
+                host
+            } else {
+                host.split(':').next()?
+            };
+            (host.to_owned(), path.to_owned())
+        } else {
+            // scp-like: user@host:path. A local path (C:\...) has no user in it.
+            let (authority, path) = url.split_once(':')?;
+            if !authority.contains('@') {
+                return None;
+            }
+            (authority.rsplit('@').next()?.to_owned(), path.to_owned())
+        };
+        let host = host.to_ascii_lowercase();
+        let path = path.trim_matches('/');
+        let path = path
+            .strip_suffix(".git")
+            .unwrap_or(path)
+            .trim_end_matches('/');
+        if host.is_empty() || path.is_empty() {
+            return None;
+        }
+        let bare = host.split(':').next().unwrap_or(&host);
+        // Azure DevOps: dev.azure.com/org/project/_git/name, org.visualstudio.com/project/_git/name,
+        // and over SSH ssh.dev.azure.com:v3/org/project/name.
+        if bare == "ssh.dev.azure.com"
+            || bare.ends_with(".visualstudio.com") && bare.starts_with("vs-ssh.")
+        {
+            let parts: Vec<&str> = path
+                .strip_prefix("v3/")
+                .unwrap_or(path)
+                .split('/')
+                .collect();
+            let [org, project, name] = parts[..] else {
+                return None;
+            };
+            return Some(Self {
+                site: Site::Azure,
+                base: format!("https://dev.azure.com/{org}/{project}/_git/{name}"),
+            });
+        }
+        if bare == "dev.azure.com" || bare.ends_with(".visualstudio.com") {
+            return path.contains("/_git/").then(|| Self {
+                site: Site::Azure,
+                base: format!("https://{host}/{path}"),
+            });
+        }
+        let site = if bare.contains("github") {
+            Site::GitHub
+        } else if bare.contains("gitlab") {
+            Site::GitLab
+        } else if bare.contains("bitbucket") {
+            Site::Bitbucket
+        } else if bare == "codeberg.org" || bare.contains("gitea") || bare.contains("forgejo") {
+            Site::Gitea
+        } else {
+            return None;
+        };
+        Some(Self {
+            site,
+            base: format!("https://{host}/{path}"),
+        })
+    }
+
+    /// The service's name, as in "Open on GitHub".
+    pub fn name(&self) -> &'static str {
+        match self.site {
+            Site::GitHub => "GitHub",
+            Site::GitLab => "GitLab",
+            Site::Bitbucket => "Bitbucket",
+            Site::Azure => "Azure DevOps",
+            Site::Gitea => "the website",
+        }
+    }
+
+    pub fn commit(&self, sha: &str) -> String {
+        let sha = url_part(sha);
+        match self.site {
+            Site::GitHub | Site::Azure | Site::Gitea => format!("{}/commit/{sha}", self.base),
+            Site::GitLab => format!("{}/-/commit/{sha}", self.base),
+            Site::Bitbucket => format!("{}/commits/{sha}", self.base),
+        }
+    }
+
+    pub fn branch(&self, name: &str) -> String {
+        let name = url_part(name);
+        match self.site {
+            Site::GitHub => format!("{}/tree/{name}", self.base),
+            Site::GitLab => format!("{}/-/tree/{name}", self.base),
+            Site::Bitbucket => format!("{}/src/{name}", self.base),
+            Site::Azure => format!("{}?version=GB{name}", self.base),
+            Site::Gitea => format!("{}/src/branch/{name}", self.base),
+        }
+    }
+
+    pub fn tag(&self, name: &str) -> String {
+        let name = url_part(name);
+        match self.site {
+            Site::GitHub => format!("{}/releases/tag/{name}", self.base),
+            Site::GitLab => format!("{}/-/tags/{name}", self.base),
+            Site::Bitbucket => format!("{}/src/{name}", self.base),
+            Site::Azure => format!("{}?version=GT{name}", self.base),
+            Site::Gitea => format!("{}/src/tag/{name}", self.base),
+        }
+    }
+}
+
+/// A ref name or SHA as part of a URL path: anything but letters, digits, `-._~` and `/`
+/// percent-encoded.
+fn url_part(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// Whether one of the LFS patterns covers `path`, as git reads `.gitattributes`: a pattern
 /// without a slash matches the file's name in any folder below its attributes file, one with a
 /// slash the path from that folder on. `*` and `?` stay within a folder, `**` crosses them.
@@ -1243,6 +1398,101 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Lru<K, V> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn remote_urls_lead_to_the_hosts_pages() {
+        let web = |url: &str| WebRepo::parse(url).map(|web| (web.site, web.base));
+        let hub = Some((Site::GitHub, "https://github.com/owner/name".to_owned()));
+        for url in [
+            "https://github.com/owner/name.git",
+            "https://github.com/owner/name",
+            "https://user:token@github.com/owner/name.git/",
+            "git@github.com:owner/name.git",
+            "ssh://git@github.com/owner/name.git",
+            "ssh://git@github.com:22/owner/name",
+        ] {
+            assert_eq!(web(url), hub, "{url}");
+        }
+        assert_eq!(
+            web("git@gitlab.example.org:group/sub/name.git"),
+            Some((
+                Site::GitLab,
+                "https://gitlab.example.org/group/sub/name".to_owned()
+            ))
+        );
+        assert_eq!(
+            web("https://gitlab.example.org:8443/group/name"),
+            Some((
+                Site::GitLab,
+                "https://gitlab.example.org:8443/group/name".to_owned()
+            )),
+            "a web port stays"
+        );
+        assert_eq!(
+            web("git@bitbucket.org:team/name.git").map(|web| web.0),
+            Some(Site::Bitbucket)
+        );
+        assert_eq!(
+            web("https://codeberg.org/owner/name.git").map(|web| web.0),
+            Some(Site::Gitea)
+        );
+        let azure = Some((
+            Site::Azure,
+            "https://dev.azure.com/org/project/_git/name".to_owned(),
+        ));
+        assert_eq!(
+            web("https://org@dev.azure.com/org/project/_git/name"),
+            azure
+        );
+        assert_eq!(web("git@ssh.dev.azure.com:v3/org/project/name"), azure);
+        for nowhere in [
+            "/home/me/repo.git",
+            r"C:\repos\name",
+            "file:///srv/repo.git",
+            "https://git.example.com/owner/name.git",
+            "https://dev.azure.com/org",
+            "",
+        ] {
+            assert_eq!(web(nowhere), None, "{nowhere}");
+        }
+    }
+
+    #[test]
+    fn each_host_has_its_own_paths_for_commits_branches_and_tags() {
+        let at = |url: &str| WebRepo::parse(url).unwrap();
+        let hub = at("git@github.com:o/n.git");
+        assert_eq!(hub.commit("abc"), "https://github.com/o/n/commit/abc");
+        assert_eq!(
+            hub.branch("feature/a b#1"),
+            "https://github.com/o/n/tree/feature/a%20b%231"
+        );
+        assert_eq!(hub.tag("v1.0"), "https://github.com/o/n/releases/tag/v1.0");
+        let lab = at("https://gitlab.com/o/n");
+        assert_eq!(lab.commit("abc"), "https://gitlab.com/o/n/-/commit/abc");
+        assert_eq!(lab.branch("main"), "https://gitlab.com/o/n/-/tree/main");
+        assert_eq!(lab.tag("v1"), "https://gitlab.com/o/n/-/tags/v1");
+        let bucket = at("https://bitbucket.org/o/n");
+        assert_eq!(
+            bucket.commit("abc"),
+            "https://bitbucket.org/o/n/commits/abc"
+        );
+        assert_eq!(bucket.branch("main"), "https://bitbucket.org/o/n/src/main");
+        let azure = at("https://dev.azure.com/org/p/_git/n");
+        assert_eq!(
+            azure.branch("main"),
+            "https://dev.azure.com/org/p/_git/n?version=GBmain"
+        );
+        assert_eq!(
+            azure.tag("v1"),
+            "https://dev.azure.com/org/p/_git/n?version=GTv1"
+        );
+        let tea = at("https://codeberg.org/o/n");
+        assert_eq!(
+            tea.branch("main"),
+            "https://codeberg.org/o/n/src/branch/main"
+        );
+        assert_eq!(tea.tag("v1"), "https://codeberg.org/o/n/src/tag/v1");
+    }
 
     #[test]
     fn lfs_patterns_cover_files_as_git_reads_them() {

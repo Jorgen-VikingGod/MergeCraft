@@ -6,7 +6,9 @@ use mergecraft_core::{ops, queries};
 
 use crate::task::Task;
 
-use crate::app::{App, Area, Effect, Message, PatchOf, Pick, RepoTab, ToastKind, View};
+use crate::app::{
+    App, Area, Effect, Message, PatchOf, Pick, RepoTab, SettingsPage, ToastKind, View,
+};
 use crate::command::Command;
 use crate::form::{Field, Form, Values};
 use crate::i18n::{tr, trf};
@@ -1475,6 +1477,10 @@ impl App {
                         Message::OpenPath(tree.path.clone()),
                     ),
                     MenuItem::entry("Copy path", Message::Copy(tree.path.clone())),
+                    MenuItem::entry(
+                        "Open terminal here",
+                        Message::OpenTerminal(tree.path.clone()),
+                    ),
                 ];
                 if !tree.main {
                     items.push(if tree.locked {
@@ -1510,7 +1516,7 @@ impl App {
                     .and_then(|tab| tab.refs.remotes.iter().find(|remote| remote.name == *name))
                     .map_or_else(String::new, |remote| remote.fetch_url.clone());
                 let name = name.clone();
-                self.menu_at_cursor(vec![
+                let mut items = vec![
                     MenuItem::entry(
                         trf("Fetch {name}", &[("name", &name)]),
                         run(Command::Fetch {
@@ -1525,15 +1531,23 @@ impl App {
                     MenuItem::entry("Edit…", act(Action::EditRemote(name.clone()))),
                     MenuItem::danger("Remove…", act(Action::RemoveRemote(name))),
                     MenuItem::Separator,
-                    MenuItem::entry("Copy URL", Message::Copy(url)),
-                ]);
+                    MenuItem::entry("Copy URL", Message::Copy(url.clone())),
+                ];
+                if let Some(web) = logic::WebRepo::parse(&url) {
+                    items.push(MenuItem::entry(
+                        trf("Open on {site}", &[("site", tr(web.name()))]),
+                        Message::OpenLink(web.base),
+                    ));
+                }
+                self.menu_at_cursor(items);
                 Task::none()
             }
             MenuRequest::Repository => {
                 let Some(tab) = self.current() else {
                     return Task::none();
                 };
-                let items = repository_items(tab);
+                let tools = self.tool_labels();
+                let items = repository_items(tab, &tools);
                 self.menu_at_cursor(items);
                 Task::none()
             }
@@ -1617,7 +1631,8 @@ impl App {
                     MenuItem::entry_if("Move right", index < last, Message::MoveTab(index, 1)),
                     MenuItem::Separator,
                     MenuItem::entry("Copy repository path", Message::Copy(path.clone())),
-                    MenuItem::entry(reveal_label(), Message::Reveal(path)),
+                    MenuItem::entry(reveal_label(), Message::Reveal(path.clone())),
+                    MenuItem::entry("Open terminal here", Message::OpenTerminal(path)),
                 ]);
                 Task::none()
             }
@@ -1625,7 +1640,7 @@ impl App {
     }
 
     /// The chosen diff and merge tools, as the menus name them; `None` when none is chosen.
-    fn tool_labels(&self) -> ToolLabels {
+    pub(crate) fn tool_labels(&self) -> ToolLabels {
         let chosen = &self.settings.tools;
         let label = |merge: bool, name: &str| {
             (!name.is_empty()).then(|| self.found_tools.label(merge, name))
@@ -1633,6 +1648,7 @@ impl App {
         ToolLabels {
             diff: label(false, &chosen.diff),
             merge: label(true, &chosen.merge),
+            editor: mergecraft_core::launch::program_name(&chosen.editor),
         }
     }
 
@@ -1692,6 +1708,7 @@ impl App {
             redo.key(self.shortcut("edit.redo")),
         ];
 
+        let tools = self.tool_labels();
         let mut repository = match tab {
             Some(tab) => {
                 let mut items = vec![
@@ -1717,7 +1734,7 @@ impl App {
                     ),
                     MenuItem::Separator,
                 ];
-                items.extend(repository_items(tab));
+                items.extend(repository_items(tab, &tools));
                 items
             }
             None => Vec::new(),
@@ -1965,6 +1982,13 @@ fn local_ref_items(tab: &RepoTab, branch: &LocalBranch, copy_name: bool) -> Vec<
             act(Action::AddWorktree(Some(name.clone()))),
         ));
     }
+    if let (Some(remote), Some(upstream)) =
+        split_upstream(branch.upstream.as_deref(), &tab.refs.remotes)
+        && let Some(web) = web_repo(tab, Some(&remote))
+    {
+        more.push(MenuItem::Separator);
+        more.extend(link_items(&web, web.branch(&upstream)));
+    }
     more.push(MenuItem::Separator);
     more.extend(visibility_items(tab, &format!("refs/heads/{name}")));
     if copy_name {
@@ -2074,6 +2098,10 @@ fn ref_items(tab: &RepoTab, target: &RefTarget, copy_name: bool) -> Vec<MenuItem
                 ));
             }
             let mut more = visibility_items(tab, &format!("refs/remotes/{name}"));
+            if let Some(web) = web_repo(tab, Some(&branch.remote)) {
+                more.push(MenuItem::Separator);
+                more.extend(link_items(&web, web.branch(&branch.branch)));
+            }
             if copy_name {
                 more.extend([
                     MenuItem::Separator,
@@ -2138,6 +2166,10 @@ fn ref_items(tab: &RepoTab, target: &RefTarget, copy_name: bool) -> Vec<MenuItem
                         })
                         .collect(),
                 ));
+            }
+            if let Some(web) = web_repo(tab, None) {
+                items.push(MenuItem::Separator);
+                items.extend(link_items(&web, web.tag(name)));
             }
             if copy_name {
                 items.extend([
@@ -2377,11 +2409,21 @@ fn commit_items(tab: &RepoTab, commit: &Commit, focus: Option<&RefTarget>) -> Ve
             Message::Copy(format!("{} <{}>", commit.author, commit.email)),
         ),
     ]);
+    let web = web_repo(tab, None);
+    if let Some(web) = &web {
+        copy.push(MenuItem::entry("Link", Message::Copy(web.commit(&sha))));
+    }
     items.extend([
         MenuItem::sub("Compare", compare),
         MenuItem::sub("Patch", patch),
         MenuItem::sub("Copy", copy),
     ]);
+    if let Some(web) = &web {
+        items.push(MenuItem::entry(
+            trf("Open on {site}", &[("site", tr(web.name()))]),
+            Message::OpenLink(web.commit(&sha)),
+        ));
+    }
     items
 }
 
@@ -2426,7 +2468,7 @@ pub fn commits_menu_items(tab: &RepoTab, shas: &[String]) -> Vec<MenuItem> {
     ]
 }
 
-fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
+fn repository_items(tab: &RepoTab, tools: &ToolLabels) -> Vec<MenuItem> {
     let mut items = vec![
         MenuItem::entry("Apply patch…", act(Action::ApplyPatch)),
         MenuItem::entry(
@@ -2519,7 +2561,18 @@ fn repository_items(tab: &RepoTab) -> Vec<MenuItem> {
         MenuItem::entry("Refresh", Message::Refresh),
         MenuItem::entry("Copy repository path", Message::Copy(tab.path.clone())),
         MenuItem::entry(reveal_label(), Message::Reveal(tab.path.clone())),
+        editor_item(tools, &tab.path),
+        MenuItem::entry(
+            "Open terminal here",
+            Message::OpenTerminal(tab.path.clone()),
+        ),
     ]);
+    if let Some(web) = web_repo(tab, None) {
+        items.push(MenuItem::entry(
+            trf("Open on {site}", &[("site", tr(web.name()))]),
+            Message::OpenLink(web.base.clone()),
+        ));
+    }
     items
 }
 
@@ -2532,9 +2585,59 @@ fn targets(tab: &RepoTab, area: Area, path: &str) -> Vec<String> {
 }
 
 /// The chosen external tools, by the names the menus show.
-struct ToolLabels {
+pub(crate) struct ToolLabels {
     diff: Option<String>,
     merge: Option<String>,
+    editor: Option<String>,
+}
+
+/// "Open in code" for a file or folder, or a way to choose an editor when there is none yet.
+fn editor_item(tools: &ToolLabels, path: &str) -> MenuItem {
+    match &tools.editor {
+        Some(editor) => MenuItem::entry(
+            trf("Open in {tool}", &[("tool", editor)]),
+            Message::OpenInEditor(path.to_owned()),
+        ),
+        None => MenuItem::entry(
+            "Choose an editor…",
+            Message::OpenSettingsAt(SettingsPage::Tools),
+        ),
+    }
+}
+
+/// The web page of a remote, or of the remote the current branch tracks (else `origin`, else
+/// the first one).
+fn web_repo(tab: &RepoTab, remote: Option<&str>) -> Option<logic::WebRepo> {
+    let remotes = &tab.refs.remotes;
+    let tracked = tab
+        .refs
+        .local
+        .iter()
+        .find(|branch| branch.current)
+        .and_then(|branch| branch.upstream.as_deref())
+        .and_then(|upstream| {
+            remotes
+                .iter()
+                .find(|remote| upstream.starts_with(&format!("{}/", remote.name)))
+        });
+    let chosen = match remote {
+        Some(name) => remotes.iter().find(|remote| remote.name == name),
+        None => tracked
+            .or_else(|| remotes.iter().find(|remote| remote.name == "origin"))
+            .or_else(|| remotes.first()),
+    };
+    logic::WebRepo::parse(&chosen?.fetch_url)
+}
+
+/// "Open on GitHub" and "Copy link" for one page of the repository's website.
+fn link_items(web: &logic::WebRepo, url: String) -> [MenuItem; 2] {
+    [
+        MenuItem::entry(
+            trf("Open on {site}", &[("site", tr(web.name()))]),
+            Message::OpenLink(url.clone()),
+        ),
+        MenuItem::entry("Copy link", Message::Copy(url)),
+    ]
 }
 
 /// "Open in KDiff3" for a file's change, or a way to choose a tool when there is none yet.
@@ -2553,7 +2656,10 @@ fn diff_tool_item(
                 target,
             },
         ),
-        None => MenuItem::entry("Choose a diff tool…", Message::OpenSettings),
+        None => MenuItem::entry(
+            "Choose a diff tool…",
+            Message::OpenSettingsAt(SettingsPage::Tools),
+        ),
     }
 }
 
@@ -2824,9 +2930,15 @@ fn file_menu_items(
             items.extend(lfs_items);
         }
     }
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::entry(
+        "Open file",
+        Message::OpenFile(full.clone()),
+    ));
+    if rev.is_none() && tools.editor.is_some() {
+        items.push(editor_item(tools, &full));
+    }
     items.extend([
-        MenuItem::Separator,
-        MenuItem::entry("Open file", Message::OpenFile(full.clone())),
         MenuItem::entry(reveal_label(), Message::Reveal(full.clone())),
         MenuItem::entry("Copy path", Message::Copy(path.to_owned())),
         MenuItem::entry("Copy full path", Message::Copy(full)),

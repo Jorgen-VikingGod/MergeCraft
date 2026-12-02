@@ -2123,6 +2123,32 @@ fn settings_tools(ui: &mut Ui, cx: &Cx) {
                 cx.send(Message::SetMergeTool(chosen));
             }
             ui.end_row();
+            ui.label(tr("Editor"));
+            let (_, changed) = line_edit(
+                ui,
+                "editor-command",
+                &values.tools.editor,
+                "code, zed, subl…",
+                260.0,
+                look.ui(look.text_size),
+            );
+            if let Some(text) = changed {
+                cx.send(Message::SetEditorCommand(text));
+            }
+            ui.end_row();
+            ui.label(tr("Terminal"));
+            let (_, changed) = line_edit(
+                ui,
+                "terminal-command",
+                &values.tools.terminal,
+                "Found automatically",
+                260.0,
+                look.ui(look.text_size),
+            );
+            if let Some(text) = changed {
+                cx.send(Message::SetTerminalCommand(text));
+            }
+            ui.end_row();
         });
     let hint = if found.diff.is_empty() && found.merge.is_empty() {
         "No diff or merge tools were found. Install one, such as KDiff3 or Meld, or set one up in git's config (difftool.<name>.cmd)."
@@ -2130,6 +2156,16 @@ fn settings_tools(ui: &mut Ui, cx: &Cx) {
         "Files open in the chosen tools from their right-click menus."
     };
     ui.add(egui::Label::new(RichText::new(tr(hint)).size(12.0).color(c.text_muted)).wrap());
+    ui.add(
+        egui::Label::new(
+            RichText::new(tr(
+                "The editor and the terminal are commands: $FILE stands for the file and $REPO for the repository. An editor command without either gets the file or folder last. Quote a path with spaces in it.",
+            ))
+            .size(12.0)
+            .color(c.text_muted),
+        )
+        .wrap(),
+    );
 }
 
 fn settings_repository(ui: &mut Ui, cx: &Cx) {

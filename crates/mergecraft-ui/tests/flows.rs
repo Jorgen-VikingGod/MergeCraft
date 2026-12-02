@@ -4661,3 +4661,147 @@ async fn an_lfs_file_has_a_download_entry_and_copies_are_pruned() {
         "{toasts:?}"
     );
 }
+
+/// Waits up to twenty seconds for a program MergeCraft started to leave its mark.
+fn appears(path: &Path) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !path.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    path.exists()
+}
+
+#[tokio::test]
+async fn files_and_the_repository_open_in_the_chosen_editor_and_terminal() {
+    let f = fixture();
+    let mut app = opened(&f, false).await;
+    // Without an editor, the menus offer to choose one instead.
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(matches!(
+        find_entry(&items, "Choose an editor…"),
+        Some(Some(Message::OpenSettingsAt(_)))
+    ));
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::File {
+            area: None,
+            path: "a.txt".into(),
+            rev: None,
+        }),
+    )
+    .await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(
+        !labels(&items).iter().any(|label| label.contains("editor")),
+        "no editor entry on every file: {:?}",
+        labels(&items)
+    );
+
+    // git stands in for an editor and a terminal: what it makes shows that it ran, where.
+    drive(&mut app, Message::SetEditorCommand("git init -q".into())).await;
+    let full = f
+        .path
+        .join("opened-by-editor")
+        .to_string_lossy()
+        .into_owned();
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(
+        matches!(find_entry(&items, "Open in git"), Some(Some(_))),
+        "{:?}",
+        labels(&items)
+    );
+    drive(&mut app, Message::OpenInEditor(full)).await;
+    assert!(appears(&f.path.join("opened-by-editor/.git")));
+
+    drive(
+        &mut app,
+        Message::SetTerminalCommand("git init -q \"made by terminal\"".into()),
+    )
+    .await;
+    drive(&mut app, Message::OpenMenu(MenuRequest::Tab(0))).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    let Some(Some(terminal)) = find_entry(&items, "Open terminal here") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, terminal).await;
+    assert!(
+        appears(&f.path.join("made by terminal/.git")),
+        "in the repository"
+    );
+
+    // A program that isn't there says so.
+    drive(
+        &mut app,
+        Message::SetTerminalCommand("no-such-terminal-anywhere".into()),
+    )
+    .await;
+    drive(&mut app, Message::OpenTerminal(f.repo.clone())).await;
+    assert!(toast_kinds(&app).contains(&ToastKind::Error));
+
+    // The settings page has both fields.
+    drive(
+        &mut app,
+        Message::OpenSettingsAt(mergecraft_ui::app::SettingsPage::Tools),
+    )
+    .await;
+    let screen = Screen::new().show(&app);
+    assert!(screen.has("Editor") && screen.has("Terminal"));
+}
+
+#[tokio::test]
+async fn commits_branches_and_tags_link_to_the_remotes_website() {
+    /// Whether an entry, in a submenu or not, sends this message.
+    fn sends(items: &[MenuItem], wanted: &dyn Fn(&Message) -> bool) -> bool {
+        items.iter().any(|item| match item {
+            MenuItem::Entry {
+                message: Some(message),
+                ..
+            } => wanted(message),
+            MenuItem::Sub { children, .. } => sends(children, wanted),
+            _ => false,
+        })
+    }
+    let opens = |items: &[MenuItem], url: String| {
+        sends(
+            items,
+            &|message| matches!(message, Message::OpenLink(to) if *to == url),
+        )
+    };
+    let f = fixture();
+    f.git(&["remote", "add", "origin", "git@github.com:owner/demo.git"]);
+    f.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    f.git(&["branch", "-q", "-u", "origin/main"]);
+    let mut app = opened(&f, false).await;
+    let head = f.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let tab = app.current().unwrap();
+    let commit = tab
+        .commits
+        .iter()
+        .find(|commit| commit.sha == head)
+        .unwrap()
+        .clone();
+    let base = "https://github.com/owner/demo";
+    let items = commit_menu_items(tab, &commit, None);
+    let link = format!("{base}/commit/{head}");
+    assert!(opens(&items, link.clone()), "{:?}", labels(&items));
+    assert!(matches!(
+        find_entry(&items, "Link"),
+        Some(Some(Message::Copy(url))) if url == link
+    ));
+    let items = commit_menu_items(tab, &commit, Some(&RefTarget::Local("main".into())));
+    assert!(
+        opens(&items, format!("{base}/tree/main")),
+        "the upstream branch"
+    );
+    let items = commit_menu_items(tab, &commit, Some(&RefTarget::Tag("v1.0".into())));
+    assert!(opens(&items, format!("{base}/releases/tag/v1.0")));
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::Remote("origin".into())),
+    )
+    .await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    assert!(opens(&items, base.to_owned()));
+}

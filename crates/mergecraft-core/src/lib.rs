@@ -4,6 +4,7 @@ pub mod backups;
 pub mod editor;
 pub mod gitignore;
 pub mod graph;
+pub mod launch;
 pub mod model;
 pub mod ops;
 pub mod parsers;

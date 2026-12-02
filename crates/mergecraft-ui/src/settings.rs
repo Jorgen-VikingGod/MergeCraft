@@ -330,11 +330,15 @@ impl Default for Layout {
 
 /// The external programs chosen for diffs and conflicts, by the name git knows them by
 /// (`kdiff3`, `bc`, or a name set up as `difftool.<name>.cmd`). Empty: none chosen.
+/// `editor` and `terminal` are commands, with `$REPO` and `$FILE` standing for the paths;
+/// an empty `terminal` is one found on this computer.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tools {
     pub diff: String,
     pub merge: String,
+    pub editor: String,
+    pub terminal: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
