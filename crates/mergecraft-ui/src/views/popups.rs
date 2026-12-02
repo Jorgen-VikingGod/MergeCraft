@@ -1,11 +1,9 @@
 //! Things drawn above the page: forms, context menus and toasts.
 
-use egui::{Align, Align2, Area, Context, Id, Layout, Margin, Order, Rect, Sense, Ui, vec2};
+use egui::{Align2, Area, Context, Id, Margin, Order, Rect, Sense, Ui, vec2};
 
-use super::Cx;
-use super::widgets::{
-    Kind, area_edit, btn, button, check, choice, floating, icon_button, line_edit, text,
-};
+use super::widgets::{area_edit, check, choice, floating, icon_button, line_edit, text};
+use super::{Cx, dialog};
 use crate::app::{Message, Toast, ToastKind};
 use crate::form::{FieldKind, Form};
 use crate::i18n::tr;
@@ -14,85 +12,77 @@ use craft_ui::contract::overlay::Anchor;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
 use craft_ui::menu::{Menu as CraftMenu, MenuItem as Row};
+use craft_ui::sections::DialogRole;
 
-pub fn form(ctx: &Context, cx: &Cx, form: &Form) {
+pub fn form(ui: &mut Ui, cx: &Cx, form: &Form) {
     let look = cx.look();
     let c = &look.c;
     let size = look.text_size;
     let window = cx.app.window;
-    let id = Id::unique("form");
-    super::settle(ctx, "form_frames");
-    let area = egui::Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, window.y * 0.12));
-    let response = egui::Modal::new(id)
-        .area(area)
-        .backdrop_color(c.backdrop)
-        .frame(floating(look, 10).inner_margin(Margin::symmetric(20, 18)))
-        .show(ctx, |ui| {
+    super::settle(ui.ctx(), "form_frames");
+    // The footer: OK, the form's own answers, then Cancel; the shell puts them in the
+    // platform's order for their roles.
+    let ok_role = if form.danger {
+        DialogRole::Destructive
+    } else {
+        DialogRole::Accept
+    };
+    let mut buttons = vec![dialog::button(form.ok.as_str(), ok_role, form.can_submit())];
+    for choice in &form.choices {
+        let role = if choice.danger {
+            DialogRole::Destructive
+        } else {
+            DialogRole::Alternate
+        };
+        buttons.push(dialog::button(choice.label.as_str(), role, true));
+    }
+    let cancel = buttons.len();
+    buttons.push(dialog::button(tr("Cancel"), DialogRole::Cancel, true));
+    let answer = dialog::modal(ui, cx, "form", form.title.as_str(), buttons, |ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
+        let body = |ui: &mut Ui| {
             ui.set_width(440.0);
-            ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
-            let body = |ui: &mut Ui| {
-                ui.set_width(440.0);
-                text(ui, form.title.as_str(), 22.0, c.text);
-                if let Some(message) = &form.message {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(message.as_str())
-                                .size(size)
-                                .color(c.text_muted),
-                        )
-                        .wrap(),
-                    );
-                }
-                for (index, field) in form.fields.iter().enumerate() {
-                    form_field(ui, cx, index, field);
-                }
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let kind = if form.danger {
-                            Kind::Danger
-                        } else {
-                            Kind::Accent
-                        };
-                        if button(ui, look, &form.ok, kind, form.can_submit()) {
-                            cx.send(Message::FormSubmit);
-                        }
-                        // Laid out from the right: the first choice sits next to OK.
-                        for (index, choice) in form.choices.iter().enumerate() {
-                            let kind = if choice.danger {
-                                Kind::Danger
-                            } else {
-                                Kind::Normal
-                            };
-                            if button(ui, look, &choice.label, kind, true) {
-                                cx.send(Message::FormChoice(index));
-                            }
-                        }
-                        if btn(ui, look, "Cancel", true) {
-                            cx.send(Message::FormCancel);
-                        }
-                    });
-                });
-            };
-            // The dialog is as tall as its content, and only scrolls past 80% of the window.
-            // Without a scroll area its height is exactly its content, so that is used
-            // whenever the content (with some room to spare) fits.
-            let limit = (window.y * 0.8 - 36.0).max(80.0);
-            if estimated_height(form) > limit {
-                egui::ScrollArea::vertical()
-                    .max_height(limit)
-                    .auto_shrink([false, true])
-                    .show(ui, body);
-            } else {
-                body(ui);
+            if let Some(message) = &form.message {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(message.as_str())
+                            .size(size)
+                            .color(c.text_muted),
+                    )
+                    .wrap(),
+                );
             }
-        });
-    if response.backdrop_response.clicked() {
-        cx.send(Message::FormCancel);
+            for (index, field) in form.fields.iter().enumerate() {
+                form_field(ui, cx, index, field);
+            }
+        };
+        // The dialog is as tall as its content, and only scrolls when that doesn't fit in the
+        // share of the window the dialog shell allows (90%, title row and footer included).
+        // Without a scroll area its height is exactly its content, so that is used whenever
+        // the content (with some room to spare) fits.
+        let limit = (window.y * 0.9 - 170.0).max(80.0);
+        if estimated_height(form) > limit {
+            let shown = egui::ScrollArea::vertical()
+                .id_salt("form_body")
+                .max_height(limit)
+                .auto_shrink([false, true])
+                .show(ui, body);
+            super::widgets::scroll_shadows(ui, look, &shown);
+        } else {
+            body(ui);
+        }
+    });
+    match answer {
+        dialog::Answer::Open => {}
+        dialog::Answer::Picked(0) => cx.send(Message::FormSubmit),
+        dialog::Answer::Picked(index) if index < cancel => {
+            cx.send(Message::FormChoice(index - 1));
+        }
+        dialog::Answer::Picked(_) | dialog::Answer::Closed => cx.send(Message::FormCancel),
     }
 }
 
-/// About how tall a form is, generously, to decide whether it needs a scroll area.
+/// About how tall a form's body is, generously, to decide whether it needs a scroll area.
 fn estimated_height(form: &Form) -> f32 {
     let message = form.message.as_ref().map_or(0.0, |message| {
         (message.chars().count() / 55 + 1) as f32 * 20.0
@@ -106,8 +96,8 @@ fn estimated_height(form: &Form) -> f32 {
             FieldKind::Check(_) => 32.0,
         })
         .sum();
-    let rows = form.fields.len() + 3;
-    34.0 + message + fields + 40.0 + rows as f32 * 12.0
+    let rows = form.fields.len() + 1;
+    message + fields + rows as f32 * 12.0
 }
 
 fn form_field(ui: &mut Ui, cx: &Cx, index: usize, field: &crate::form::Field) {

@@ -41,7 +41,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-ui/src/form.rs`, `menu.rs` | Modal forms; context menus and the menu bar as plain data (`MenuItem`) |
 | `crates/mergecraft-ui/src/logic.rs` | UI decisions that need no toolkit, so they can be tested directly |
 | `crates/mergecraft-ui/src/theme.rs`, `views/widgets.rs`, `views/icon.rs` | Colours and egui styling; shared widgets; SVG icons |
-| `crates/mergecraft-ui/src/views/` | Everything drawn on screen: `shell`, `sidebar`, `history`, `graph_cell`, `details`, `changes`, `diff`, `overlays`, `popups`, `widgets` |
+| `crates/mergecraft-ui/src/views/` | Everything drawn on screen: `shell`, `sidebar`, `history`, `graph_cell`, `details`, `changes`, `diff`, `overlays`, `popups`, `dialog`, `widgets` |
 | `crates/mergecraft-ui/src/environment.rs`, `instance.rs`, `settings.rs` | Env for git when not started from a terminal; single-window hand-over; `config.toml` (craft-settings, reads an old `settings.json` once) |
 | `crates/mergecraft-ui/src/window.rs`, `appearance.rs` | Who draws the title bar, and the window's size and place in `window.json` (craft-window); the desktop's light or dark setting (craft-platform) |
 | `crates/mergecraft-ui/src/i18n.rs`, `i18n/translations.tsv`, `build.rs` | Interface languages (craft-i18n): `tr()` and `trf()`; the table of English, German, French and Spanish; `build.rs` turns it into catalogs |
@@ -105,8 +105,11 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
 - A new git operation is a `Command` variant with its label, success text and `run()` arm. Start it with
   `Message::Run`, which handles the busy state, toasts, progress and refresh.
 - If it needs a dialog, add an `Action` in `actions.rs`. Forms are in `form.rs`; a confirmation is a form
-  without fields. Menus are `MenuItem` lists with one level of submenus. Context menus are drawn with
-  craft-ui's menus (`views/popups.rs`), the same rows as the menu bar; a danger entry is a red-tinted row.
+  without fields. Forms, About, Settings and the large tools (rebase, conflict, reflog…) are drawn on craft-ui's
+  `Dialog` shell (`views/dialog.rs`; `dialog::modal`, and `overlays::tool` for the large ones), as in the other Craft apps: a title row that moves the dialog and has a small close
+  button, and the buttons in the footer. The shell's Escape is handed on to `App::key` as the key (an open egui dropdown closes first), and a
+  body may run twice in a pass, so the messages of its last run are the ones kept (`Cx::rollback`).
+  Menus are `MenuItem` lists with one level of submenus. Context menus are drawn with craft-ui's menus (`views/popups.rs`), the same rows as the menu bar; a danger entry is a red-tinted row.
 - The menu bar is `App::bar_menus()`. Before each frame `craft.rs` lays it out (`App::bar`) and makes each
   entry a command of the runtime (`bar.<menu>.<entry>`, no key binding of its own); `views/shell.rs` draws it
   with craft-menu, and a choice comes back as a fired command that `craft.rs` turns into the entry's

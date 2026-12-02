@@ -267,24 +267,6 @@ pub fn button(ui: &mut Ui, look: &Look, label: &str, kind: Kind, enabled: bool) 
     enabled && response.clicked()
 }
 
-/// A [`button`] that says what it does when the pointer rests on it, also while it is off.
-pub fn button_tip(
-    ui: &mut Ui,
-    look: &Look,
-    label: &str,
-    kind: Kind,
-    enabled: bool,
-    tip: &str,
-) -> bool {
-    let response = button_response(ui, look, label, kind, enabled);
-    let response = if enabled {
-        response.on_hover_text(tr(tip))
-    } else {
-        response.on_disabled_hover_text(tr(tip))
-    };
-    enabled && response.clicked()
-}
-
 fn button_response(ui: &mut Ui, look: &Look, label: &str, kind: Kind, enabled: bool) -> Response {
     let c = &look.c;
     let label = tr(label);

@@ -2195,7 +2195,7 @@ async fn only_the_picked_name_is_the_sidebar_selection() {
 }
 
 #[tokio::test]
-async fn a_dialog_is_as_tall_as_its_content_and_scrolls_only_past_80_percent() {
+async fn a_dialog_is_as_tall_as_its_content_and_keeps_its_buttons_in_a_short_window() {
     let f = fixture();
     let mut app = opened(&f, false).await;
     drive(
@@ -2210,15 +2210,20 @@ async fn a_dialog_is_as_tall_as_its_content_and_scrolls_only_past_80_percent() {
     let title = shown.find("Delete branch").unwrap().top();
     let button = shown.find("Cancel").unwrap().bottom();
     assert!(button > title + 60.0, "the buttons follow the content");
-    // In a window too short for it, the dialog is capped and scrolls: the end is out of view.
-    drive(&mut app, Message::WindowResized(vec2(1280.0, 160.0))).await;
-    let short = Screen::sized(vec2(1280.0, 160.0));
-    short.frame(&app, Vec::new());
+    assert!(shown.has("Force delete"), "the whole content is shown");
+    // In a window too short for it, the body scrolls: its end is out of view, while the title
+    // row and the buttons in the footer stay.
+    drive(&mut app, Message::WindowResized(vec2(1280.0, 110.0))).await;
+    let short = Screen::sized(vec2(1280.0, 110.0));
+    for _ in 0..4 {
+        short.frame(&app, Vec::new());
+    }
     let shown = short.frame(&app, Vec::new());
-    assert!(shown.has("Delete branch"), "the start is shown");
+    assert!(shown.has("Delete branch"), "the title is shown");
+    assert!(shown.has("Cancel"), "the buttons stay in reach");
     assert!(
-        !shown.has("Cancel"),
-        "and the buttons are reached by scrolling"
+        !shown.has("Force delete"),
+        "and the end of the body is reached by scrolling"
     );
 }
 

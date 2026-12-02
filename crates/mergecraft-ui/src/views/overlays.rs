@@ -1,18 +1,18 @@
 //! Full-window tools: reflog, blame, file history, conflict resolver, interactive rebase, settings.
 
 use egui::{
-    Align, Align2, Color32, Context, Frame, Id, Layout, Margin, Pos2, Rect, Sense, Stroke,
-    StrokeKind, Ui, vec2,
+    Align, Align2, Color32, Frame, Id, Layout, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
+    vec2,
 };
 use mergecraft_core::model::{
     BlameLine, CleanupCandidate, Commit, ConflictChunk, DiscardBackup, LfsLock, ReflogEntry,
 };
 
 use super::widgets::{
-    Kind, accent, area_edit, bar, btn, button_tip, card, check, choice, fill, floating, line_edit,
-    muted, paint_text, placeholder, region, scroll, segmented, split_x, split_y, text, toggle,
+    accent, area_edit, bar, btn, card, check, choice, fill, floating, line_edit, muted, paint_text,
+    placeholder, region, scroll, segmented, split_x, split_y, text, toggle,
 };
-use super::{Cx, diff, icon};
+use super::{Cx, dialog, diff, icon};
 use crate::actions::{Action, MenuRequest};
 use crate::app::{
     BLAME_ROW_HEIGHT, ConflictState, DiffPane, Message, Overlay, PaneKey, REBASE_ROW_HEIGHT,
@@ -21,6 +21,7 @@ use crate::app::{
 use crate::command::Command;
 use crate::i18n::{tr, trf};
 use crate::logic::{Choice, full_date, has_conflict_markers, plural, short_date, short_sha};
+use craft_ui::sections::{DialogRole, FooterButton};
 
 const REBASE_ACTIONS: [(&str, &str, &str); 6] = [
     ("pick", "p", "Use the commit"),
@@ -39,75 +40,109 @@ const REBASE_ACTIONS: [(&str, &str, &str); 6] = [
     ("drop", "d", "Remove the commit"),
 ];
 
-/// The frame of a large tool: a title bar with a Close button, and room for `body`.
+/// The frame of a large tool without buttons of its own: closed by the × in its title row.
 fn dialog(
-    ctx: &Context,
+    ui: &mut Ui,
     cx: &Cx,
     title: &str,
     subtitle: &str,
     extra: Option<&dyn Fn(&mut Ui)>,
-    body: impl FnOnce(&mut Ui, Rect),
+    body: impl FnMut(&mut Ui, Rect),
 ) {
-    let look = cx.look();
-    let c = &look.c;
-    let window = cx.app.window;
-    let (width, height) = ((window.x - 60.0).max(300.0), (window.y - 50.0).max(200.0));
-    egui::Modal::new(Id::unique("overlay"))
-        .backdrop_color(c.backdrop)
-        .frame(floating(look, 12).inner_margin(Margin::ZERO))
-        .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            let (_, rect) = ui.allocate_space(vec2(width, height));
-            let (head, rest) = split_y(rect, 66.0);
-            region(ui, head, |ui| {
-                bar(ui, 66.0, Color32::TRANSPARENT, 20.0, |ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        // Centre the title and subtitle in the header.
-                        ui.add_space(if subtitle.is_empty() { 18.0 } else { 9.0 });
-                        text(ui, tr(title), 22.0, c.text);
-                        if !subtitle.is_empty() {
-                            // As given: it may be a path, which must not be translated.
-                            muted(ui, look, subtitle, look.text_size);
-                        }
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if accent(ui, look, "Close", true) {
-                            cx.send(Message::OverlayClose);
-                        }
-                        if let Some(extra) = extra {
-                            extra(ui);
-                        }
-                    });
-                });
-            });
-            let (line, content) = split_y(rest, 1.0);
-            fill(ui, line, c.border);
-            region(ui, content, |ui| body(ui, content));
-        });
+    let answer = tool(ui, cx, title, subtitle, extra, Vec::new(), None, body);
+    if !matches!(answer, dialog::Answer::Open) {
+        cx.send(Message::OverlayClose);
+    }
 }
 
-pub fn show(ctx: &Context, cx: &Cx, overlay: &Overlay) {
+/// The frame of a large tool, on the same dialog shell as the others (a title row that moves it,
+/// with a small close button), nearly as large as the window: `subtitle` and `extra` stand in a
+/// line above `body`, and `buttons` and `footer` in the footer.
+#[allow(clippy::too_many_arguments)]
+fn tool(
+    ui: &mut Ui,
+    cx: &Cx,
+    title: &str,
+    subtitle: &str,
+    extra: Option<&dyn Fn(&mut Ui)>,
+    buttons: Vec<FooterButton>,
+    footer: Option<&mut dyn FnMut(&mut Ui)>,
+    mut body: impl FnMut(&mut Ui, Rect),
+) -> dialog::Answer {
+    let look = cx.look();
+    let window = cx.app.window;
+    // What the shell adds around the body: its margins and title row, and the footer if any.
+    let chrome = if buttons.is_empty() && footer.is_none() {
+        TOOL_CHROME
+    } else {
+        TOOL_CHROME + TOOL_FOOTER
+    };
+    let size = vec2(
+        (window.x - TOOL_INSET.x).max(300.0),
+        (window.y - TOOL_INSET.y - chrome).max(160.0),
+    );
+    let mut shell = dialog::Shell::new("overlay", tr(title), buttons).large();
+    if let Some(footer) = footer {
+        shell = shell.footer(footer);
+    }
+    dialog::show(ui, cx, shell, |ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        let (_, rect) = ui.allocate_space(size);
+        let head = if subtitle.is_empty() && extra.is_none() {
+            0.0
+        } else {
+            32.0
+        };
+        let (top, content) = split_y(rect, head);
+        if head > 0.0 {
+            region(ui, top, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(extra) = extra {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            extra(ui);
+                            // As given: it may be a path, which must not be translated.
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                muted(ui, look, subtitle, 12.0);
+                            });
+                        });
+                    } else {
+                        muted(ui, look, subtitle, 12.0);
+                    }
+                });
+            });
+        }
+        region(ui, content, |ui| body(ui, content));
+    })
+}
+
+/// How much smaller than the window a large tool is, and what the dialog shell adds around its
+/// body: the title row and margins, and a footer of buttons.
+const TOOL_INSET: egui::Vec2 = vec2(80.0, 60.0);
+const TOOL_CHROME: f32 = 70.0;
+const TOOL_FOOTER: f32 = 56.0;
+
+pub fn show(ui: &mut Ui, cx: &Cx, overlay: &Overlay) {
     match overlay {
-        Overlay::Settings => settings(ctx, cx),
-        Overlay::About { git } => about(ctx, cx, git.as_ref()),
+        Overlay::Settings => settings(ui, cx),
+        Overlay::About { git } => about(ui, cx, git.as_ref()),
         Overlay::Reflog {
             all,
             entries,
             loading,
             error,
-        } => reflog(ctx, cx, *all, entries, *loading, error.as_deref()),
+        } => reflog(ui, cx, *all, entries, *loading, error.as_deref()),
         Overlay::Discards {
             entries,
             loading,
             error,
-        } => discards(ctx, cx, entries, *loading, error.as_deref()),
+        } => discards(ui, cx, entries, *loading, error.as_deref()),
         Overlay::LfsLocks {
             locks,
             loading,
             error,
             ..
-        } => lfs_locks(ctx, cx, locks, *loading, error.as_deref()),
+        } => lfs_locks(ui, cx, locks, *loading, error.as_deref()),
         Overlay::Blame {
             path,
             rev,
@@ -118,7 +153,7 @@ pub fn show(ctx: &Context, cx: &Cx, overlay: &Overlay) {
             ignore_revs,
             ignored,
         } => blame(
-            ctx,
+            ui,
             cx,
             path,
             rev.as_deref(),
@@ -136,7 +171,7 @@ pub fn show(ctx: &Context, cx: &Cx, overlay: &Overlay) {
             loading,
             error,
         } => file_history(
-            ctx,
+            ui,
             cx,
             path,
             commits,
@@ -145,7 +180,7 @@ pub fn show(ctx: &Context, cx: &Cx, overlay: &Overlay) {
             *loading,
             error.as_deref(),
         ),
-        Overlay::Conflict(state) => conflict(ctx, cx, state),
+        Overlay::Conflict(state) => conflict(ui, cx, state),
         Overlay::Cleanup {
             candidates,
             chosen,
@@ -153,7 +188,7 @@ pub fn show(ctx: &Context, cx: &Cx, overlay: &Overlay) {
             loading,
             error,
         } => cleanup(
-            ctx,
+            ui,
             cx,
             candidates,
             chosen,
@@ -167,13 +202,13 @@ pub fn show(ctx: &Context, cx: &Cx, overlay: &Overlay) {
             text,
             loading,
             error,
-        } => range_diff(ctx, cx, old, new, text, *loading, error.as_deref()),
-        Overlay::Rebase(state) => rebase(ctx, cx, state),
+        } => range_diff(ui, cx, old, new, text, *loading, error.as_deref()),
+        Overlay::Rebase(state) => rebase(ui, cx, state),
     }
 }
 
 fn reflog(
-    ctx: &Context,
+    ui: &mut Ui,
     cx: &Cx,
     all: bool,
     entries: &[ReflogEntry],
@@ -193,7 +228,7 @@ fn reflog(
     } else {
         tr("Every position HEAD has been at. Right-click an entry for all commit actions.")
     };
-    dialog(ctx, cx, "Reflog", subtitle, Some(&extra), |ui, _| {
+    dialog(ui, cx, "Reflog", subtitle, Some(&extra), |ui, _| {
         if loading {
             placeholder(ui, look, "Loading…");
         } else if let Some(error) = error {
@@ -214,7 +249,7 @@ fn reflog(
 
 #[allow(clippy::too_many_arguments)]
 fn cleanup(
-    ctx: &Context,
+    ui: &mut Ui,
     cx: &Cx,
     candidates: &[CleanupCandidate],
     chosen: &[String],
@@ -224,12 +259,34 @@ fn cleanup(
 ) {
     let look = cx.look();
     let c = &look.c;
-    dialog(
-        ctx,
+    let label = trf(
+        "Delete {branches}…",
+        &[("branches", &plural(chosen.len(), "branch"))],
+    );
+    let buttons = vec![
+        dialog::button(label, DialogRole::Accept, !chosen.is_empty()),
+        dialog::button(tr("Close"), DialogRole::Cancel, true),
+    ];
+    let mut footer = |ui: &mut Ui| {
+        if !candidates.is_empty()
+            && let Some(on) = check(
+                ui,
+                remote_too,
+                "Also delete their branches on the remote",
+                true,
+            )
+        {
+            cx.send(Message::CleanupRemote(on));
+        }
+    };
+    let answer = tool(
+        ui,
         cx,
         "Clean up branches",
         tr("Local branches that look done with. Merged ones are ticked; look at the others first."),
         None,
+        buttons,
+        Some(&mut footer),
         |ui, rect| {
             if loading {
                 placeholder(ui, look, "Loading…");
@@ -243,8 +300,7 @@ fn cleanup(
                 placeholder(ui, look, "No branches to clean up");
                 return;
             }
-            let (list, footer) = split_y(rect, (rect.height() - 52.0).max(40.0));
-            region(ui, list, |ui| {
+            region(ui, rect, |ui| {
                 let scrolled = scroll("cleanup").show(ui, |ui| {
                     egui::Frame::new()
                         .inner_margin(Margin::symmetric(14, 6))
@@ -280,37 +336,17 @@ fn cleanup(
                 });
                 super::widgets::scroll_shadows(ui, look, &scrolled);
             });
-            region(ui, footer, |ui| {
-                egui::Frame::new()
-                    .inner_margin(Margin::symmetric(14, 10))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if let Some(on) = check(
-                                ui,
-                                remote_too,
-                                "Also delete their branches on the remote",
-                                true,
-                            ) {
-                                cx.send(Message::CleanupRemote(on));
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let label = trf(
-                                    "Delete {branches}…",
-                                    &[("branches", &plural(chosen.len(), "branch"))],
-                                );
-                                if accent(ui, look, &label, !chosen.is_empty()) {
-                                    cx.send(Message::CleanupStart);
-                                }
-                            });
-                        });
-                    });
-            });
         },
     );
+    match answer {
+        dialog::Answer::Open => {}
+        dialog::Answer::Picked(0) => cx.send(Message::CleanupStart),
+        dialog::Answer::Picked(_) | dialog::Answer::Closed => cx.send(Message::OverlayClose),
+    }
 }
 
 fn range_diff(
-    ctx: &Context,
+    ui: &mut Ui,
     cx: &Cx,
     old: &str,
     new: &str,
@@ -321,58 +357,51 @@ fn range_diff(
     let look = cx.look();
     let c = &look.c;
     let subtitle = format!("{old}  →  {new}");
-    dialog(
-        ctx,
-        cx,
-        "Compare commit ranges",
-        &subtitle,
-        None,
-        |ui, _| {
-            if loading {
-                placeholder(ui, look, "Loading…");
-            } else if let Some(error) = error {
-                placeholder(ui, look, error);
-            } else if content.trim().is_empty() {
-                placeholder(ui, look, "Both ranges hold the same commits");
-            } else {
-                let scrolled = scroll("range_diff").show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(Margin::symmetric(14, 10))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for line in content.lines() {
-                                // Pair lines read "1:  abc = 1:  def subject"; = same, ! changed,
-                                // < only in the old range, > only in the new one.
-                                let inner = line.trim_start();
-                                let color = if line.starts_with(' ') && inner.starts_with('+') {
-                                    c.diff_add_text
-                                } else if line.starts_with(' ') && inner.starts_with('-') {
-                                    c.diff_del_text
-                                } else if line.contains(" ! ") {
-                                    c.warning
-                                } else if line.contains(" < ") {
-                                    c.danger
-                                } else if line.contains(" > ") {
-                                    c.success
-                                } else if line.contains(" = ") {
-                                    c.text_muted
-                                } else {
-                                    c.text
-                                };
-                                super::widgets::mono(ui, line, look.text_size, color);
-                            }
-                        });
-                });
-                super::widgets::scroll_shadows(ui, look, &scrolled);
-            }
-        },
-    );
+    dialog(ui, cx, "Compare commit ranges", &subtitle, None, |ui, _| {
+        if loading {
+            placeholder(ui, look, "Loading…");
+        } else if let Some(error) = error {
+            placeholder(ui, look, error);
+        } else if content.trim().is_empty() {
+            placeholder(ui, look, "Both ranges hold the same commits");
+        } else {
+            let scrolled = scroll("range_diff").show(ui, |ui| {
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for line in content.lines() {
+                            // Pair lines read "1:  abc = 1:  def subject"; = same, ! changed,
+                            // < only in the old range, > only in the new one.
+                            let inner = line.trim_start();
+                            let color = if line.starts_with(' ') && inner.starts_with('+') {
+                                c.diff_add_text
+                            } else if line.starts_with(' ') && inner.starts_with('-') {
+                                c.diff_del_text
+                            } else if line.contains(" ! ") {
+                                c.warning
+                            } else if line.contains(" < ") {
+                                c.danger
+                            } else if line.contains(" > ") {
+                                c.success
+                            } else if line.contains(" = ") {
+                                c.text_muted
+                            } else {
+                                c.text
+                            };
+                            super::widgets::mono(ui, line, look.text_size, color);
+                        }
+                    });
+            });
+            super::widgets::scroll_shadows(ui, look, &scrolled);
+        }
+    });
 }
 
-fn discards(ctx: &Context, cx: &Cx, entries: &[DiscardBackup], loading: bool, error: Option<&str>) {
+fn discards(ui: &mut Ui, cx: &Cx, entries: &[DiscardBackup], loading: bool, error: Option<&str>) {
     let look = cx.look();
     dialog(
-        ctx,
+        ui,
         cx,
         "Recover discarded changes",
         tr(
@@ -399,7 +428,7 @@ fn discards(ctx: &Context, cx: &Cx, entries: &[DiscardBackup], loading: bool, er
     );
 }
 
-fn lfs_locks(ctx: &Context, cx: &Cx, locks: &[LfsLock], loading: bool, error: Option<&str>) {
+fn lfs_locks(ui: &mut Ui, cx: &Cx, locks: &[LfsLock], loading: bool, error: Option<&str>) {
     let look = cx.look();
     let reload = |ui: &mut Ui| {
         if btn(ui, look, "Refresh", !loading) {
@@ -407,7 +436,7 @@ fn lfs_locks(ctx: &Context, cx: &Cx, locks: &[LfsLock], loading: bool, error: Op
         }
     };
     dialog(
-        ctx,
+        ui,
         cx,
         "LFS locks",
         tr(
@@ -653,7 +682,7 @@ fn reflog_row(ui: &mut Ui, cx: &Cx, entry: &ReflogEntry) {
 
 #[allow(clippy::too_many_arguments)]
 fn blame(
-    ctx: &Context,
+    ui: &mut Ui,
     cx: &Cx,
     path: &str,
     rev: Option<&str>,
@@ -687,7 +716,7 @@ fn blame(
             cx.send(Message::BlameIgnoreRevs(on));
         }
     };
-    dialog(ctx, cx, "Blame", &subtitle, Some(&extra), |ui, _| {
+    dialog(ui, cx, "Blame", &subtitle, Some(&extra), |ui, _| {
         if loading {
             placeholder(ui, look, "Loading…");
             return;
@@ -798,7 +827,7 @@ fn blame_row(
 
 #[allow(clippy::too_many_arguments)]
 fn file_history(
-    ctx: &Context,
+    ui: &mut Ui,
     cx: &Cx,
     path: &str,
     commits: &[Commit],
@@ -809,7 +838,7 @@ fn file_history(
 ) {
     let look = cx.look();
     let c = &look.c;
-    dialog(ctx, cx, "File history", path, None, |ui, rect| {
+    dialog(ui, cx, "File history", path, None, |ui, rect| {
         let (list, right) = split_x(rect, 360.0);
         region(ui, list, |ui| {
             let scrolled = scroll("file_history").show(ui, |ui| {
@@ -920,16 +949,34 @@ fn history_item(ui: &mut Ui, cx: &Cx, commit: &Commit, chosen: bool) {
     }
 }
 
-fn conflict(ctx: &Context, cx: &Cx, state: &ConflictState) {
+fn conflict(ui: &mut Ui, cx: &Cx, state: &ConflictState) {
     let look = cx.look();
     let c = &look.c;
     let size = look.text_size;
-    dialog(
-        ctx,
+    let can_save = state
+        .data
+        .as_ref()
+        .is_some_and(|data| data.working.is_some());
+    let buttons = vec![
+        dialog::button(tr("Save & mark resolved"), DialogRole::Accept, can_save),
+        dialog::button(tr("Cancel"), DialogRole::Cancel, true),
+    ];
+    let mut footer = |ui: &mut Ui| {
+        muted(
+            ui,
+            look,
+            "Saving writes the result to the file and stages it.",
+            size,
+        );
+    };
+    let answer = tool(
+        ui,
         cx,
         "Resolve conflict",
         &state.path,
         None,
+        buttons,
+        Some(&mut footer),
         |ui, rect| {
             if let Some(error) = &state.error {
                 placeholder(ui, look, error);
@@ -946,16 +993,13 @@ fn conflict(ctx: &Context, cx: &Cx, state: &ConflictState) {
                 })
             };
             let count = state.conflict_count();
-            let footer = 46.0;
             let toolbar = 36.0;
-            let flexible = (rect.height() - toolbar - footer - 3.0).max(60.0);
+            let flexible = (rect.height() - toolbar - 2.0).max(60.0);
             let (top, rest) = split_y(rect, toolbar);
             let (line1, rest) = split_y(rest, 1.0);
             let (chunks_area, rest) = split_y(rest, flexible * 0.6);
-            let (line2, rest) = split_y(rest, 1.0);
-            let (result_area, rest) = split_y(rest, flexible * 0.4);
-            let (line3, footer_area) = split_y(rest, 1.0);
-            for line in [line1, line2, line3] {
+            let (line2, result_area) = split_y(rest, 1.0);
+            for line in [line1, line2] {
                 fill(ui, line, c.border);
             }
 
@@ -1054,33 +1098,13 @@ fn conflict(ctx: &Context, cx: &Cx, state: &ConflictState) {
                         }
                     });
             });
-
-            region(ui, footer_area, |ui| {
-                bar(ui, footer, Color32::TRANSPARENT, 12.0, |ui| {
-                    muted(
-                        ui,
-                        look,
-                        "Saving writes the result to the file and stages it.",
-                        size,
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if super::widgets::button(
-                            ui,
-                            look,
-                            "Save & mark resolved",
-                            Kind::Accent,
-                            data.working.is_some(),
-                        ) {
-                            cx.send(Message::ConflictSave);
-                        }
-                        if btn(ui, look, "Cancel", true) {
-                            cx.send(Message::OverlayClose);
-                        }
-                    });
-                });
-            });
         },
     );
+    match answer {
+        dialog::Answer::Open => {}
+        dialog::Answer::Picked(0) => cx.send(Message::ConflictSave),
+        dialog::Answer::Picked(_) | dialog::Answer::Closed => cx.send(Message::OverlayClose),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1171,7 +1195,7 @@ fn conflict_card(
     });
 }
 
-fn rebase(ctx: &Context, cx: &Cx, state: &RebaseState) {
+fn rebase(ui: &mut Ui, cx: &Cx, state: &RebaseState) {
     let look = cx.look();
     let c = &look.c;
     let size = look.text_size;
@@ -1191,8 +1215,66 @@ fn rebase(ctx: &Context, cx: &Cx, state: &RebaseState) {
             &[("branch", branch), ("base", &state.base_label)],
         )
     };
-    dialog(
-        ctx,
+    let problem = state.problem().filter(|_| !state.loading);
+    let ready = problem.is_none() && !state.loading;
+    let (start, what) = if state.replay {
+        ("Start cherry-pick", "Apply the commits as planned above")
+    } else {
+        ("Start rebase", "Rewrite the history as planned above")
+    };
+    let markers = state.steps.iter().any(|step| {
+        ["fixup! ", "squash! ", "amend! "]
+            .iter()
+            .any(|prefix| step.commit.subject.starts_with(prefix))
+    });
+    // A tool button: it does its work and the editor stays open.
+    let other = |label: &str, enabled: bool, tip: &str| {
+        dialog::button(tr(label), DialogRole::Other, enabled)
+            .tooltip(tr(tip).to_owned())
+            .stays_open(true)
+    };
+    let mut start =
+        dialog::button(tr(start), DialogRole::Accept, ready).tooltip(tr(what).to_owned());
+    if let Some(problem) = problem {
+        start = start.disabled_reason(problem.to_owned());
+    }
+    let buttons = vec![
+        start,
+        dialog::button(tr("Cancel"), DialogRole::Cancel, true)
+            .tooltip(tr("Close without changing anything").to_owned()),
+        other(
+            "Run after…",
+            !state.steps.is_empty(),
+            "Run a command after the highlighted commit, such as the tests",
+        ),
+        other(
+            "Autosquash",
+            markers,
+            "Move fixup! and squash! commits under the commit they name",
+        ),
+        other(
+            "Reset",
+            !state.unchanged(),
+            "Restore the original order and pick every commit",
+        ),
+    ];
+    let mut footer = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if let Some(on) = check(
+            ui,
+            state.autostash,
+            "Stash local changes automatically",
+            true,
+        ) {
+            cx.send(Message::RebaseAutostash(on));
+        }
+        ui.label("").on_hover_text(tr(
+            "Uncommitted changes are stashed before the rebase and put back after it.",
+        ));
+        text(ui, problem.unwrap_or(""), size, c.danger);
+    };
+    let answer = tool(
+        ui,
         cx,
         if state.replay {
             "Interactive cherry-pick"
@@ -1201,17 +1283,14 @@ fn rebase(ctx: &Context, cx: &Cx, state: &RebaseState) {
         },
         &subtitle,
         None,
+        buttons,
+        Some(&mut footer),
         |ui, rect| {
-            let problem = state.problem().filter(|_| !state.loading);
-            let footer = 46.0;
             // The list gets a bit more than half; the highlighted commit's details the rest.
-            let lists = rect.height() - footer - 2.0;
+            let lists = rect.height() - 1.0;
             let (list, rest) = split_y(rect, (lists * 0.55).max(120.0).min(lists - 60.0));
-            let (line1, rest) = split_y(rest, 1.0);
-            let (details, rest) = split_y(rest, (rest.height() - footer - 1.0).max(0.0));
-            let (line2, footer_area) = split_y(rest, 1.0);
-            fill(ui, line1, c.border);
-            fill(ui, line2, c.border);
+            let (line, details) = split_y(rest, 1.0);
+            fill(ui, line, c.border);
 
             region(ui, list, |ui| {
                 if state.loading {
@@ -1232,89 +1311,18 @@ fn rebase(ctx: &Context, cx: &Cx, state: &RebaseState) {
             });
             fill(ui, details, c.panel_2);
             region(ui, details, |ui| rebase_details(ui, cx, state));
-
-            region(ui, footer_area, |ui| {
-                bar(ui, footer, Color32::TRANSPARENT, 12.0, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if let Some(on) = check(
-                        ui,
-                        state.autostash,
-                        "Stash local changes automatically",
-                        true,
-                    ) {
-                        cx.send(Message::RebaseAutostash(on));
-                    }
-                    ui.label("").on_hover_text(
-                        "Uncommitted changes are stashed before the rebase and put back after it.",
-                    );
-                    text(ui, problem.unwrap_or(""), size, c.danger);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let ready = problem.is_none() && !state.loading;
-                        let (start, what) = if state.replay {
-                            ("Start cherry-pick", "Apply the commits as planned above")
-                        } else {
-                            ("Start rebase", "Rewrite the history as planned above")
-                        };
-                        if button_tip(
-                            ui,
-                            look,
-                            start,
-                            Kind::Accent,
-                            ready,
-                            problem.unwrap_or(what),
-                        ) {
-                            cx.send(Message::RebaseStart);
-                        }
-                        if button_tip(
-                            ui,
-                            look,
-                            "Cancel",
-                            Kind::Normal,
-                            true,
-                            "Close without changing anything",
-                        ) {
-                            cx.send(Message::OverlayClose);
-                        }
-                        if button_tip(
-                            ui,
-                            look,
-                            "Reset",
-                            Kind::Normal,
-                            !state.unchanged(),
-                            "Restore the original order and pick every commit",
-                        ) {
-                            cx.send(Message::RebaseReset);
-                        }
-                        let markers = state.steps.iter().any(|step| {
-                            ["fixup! ", "squash! ", "amend! "]
-                                .iter()
-                                .any(|prefix| step.commit.subject.starts_with(prefix))
-                        });
-                        if button_tip(
-                            ui,
-                            look,
-                            "Autosquash",
-                            Kind::Normal,
-                            markers,
-                            "Move fixup! and squash! commits under the commit they name",
-                        ) {
-                            cx.send(Message::RebaseAutosquash);
-                        }
-                        if button_tip(
-                            ui,
-                            look,
-                            "Run after…",
-                            Kind::Normal,
-                            !state.steps.is_empty(),
-                            "Run a command after the highlighted commit, such as the tests",
-                        ) {
-                            cx.send(Message::Action(Action::RebaseExec(state.focused)));
-                        }
-                    });
-                });
-            });
         },
     );
+    match answer {
+        dialog::Answer::Open => {}
+        dialog::Answer::Picked(0) => cx.send(Message::RebaseStart),
+        dialog::Answer::Picked(2) => {
+            cx.send(Message::Action(Action::RebaseExec(state.focused)));
+        }
+        dialog::Answer::Picked(3) => cx.send(Message::RebaseAutosquash),
+        dialog::Answer::Picked(4) => cx.send(Message::RebaseReset),
+        dialog::Answer::Picked(_) | dialog::Answer::Closed => cx.send(Message::OverlayClose),
+    }
 }
 
 fn rebase_row(
@@ -1832,173 +1840,149 @@ const FIXED_KEYS: [(&str, &str); 3] = [
 /// A titled group of settings.
 /// About MergeCraft: its name and version, what it is and who made it, and where it keeps its
 /// settings and which git it runs.
-fn about(ctx: &Context, cx: &Cx, git: Option<&Result<String, String>>) {
+fn about(ui: &mut Ui, cx: &Cx, git: Option<&Result<String, String>>) {
     use egui::RichText;
     let look = cx.look();
     let c = &look.c;
-    let response = egui::Modal::new(Id::unique("about"))
-        .backdrop_color(c.backdrop)
-        .frame(floating(look, 12).inner_margin(Margin::symmetric(24, 20)))
-        .show(ctx, |ui| {
-            ui.set_width(400.0_f32.min(cx.app.window.x - 80.0));
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            ui.horizontal(|ui| {
-                icon::icon(ui, "merge", 22.0, c.accent);
-                text(ui, tr("About MergeCraft"), 18.0, c.text);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if accent(ui, look, "Close", true) {
-                        cx.send(Message::OverlayClose);
-                    }
-                });
-            });
-            ui.add_space(6.0);
+    let buttons = vec![dialog::button(tr("OK"), DialogRole::Accept, true)];
+    let answer = dialog::modal(ui, cx, "about", tr("About MergeCraft"), buttons, |ui| {
+        ui.set_width(420.0_f32.min(cx.app.window.x - 80.0));
+        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        ui.horizontal(|ui| {
+            icon::icon(ui, "merge", 22.0, c.accent);
             ui.label(
                 RichText::new(format!("MergeCraft {}", env!("CARGO_PKG_VERSION")))
                     .size(15.0)
                     .strong()
                     .color(c.text),
             );
-            ui.label(tr(
+        });
+        ui.label(tr(
                 "A graphical Git client for Windows, macOS and Linux, built on the git you have installed.",
             ));
-            ui.label(
-                RichText::new(tr("Author: Jürgen Könnemann"))
-                    .strong()
-                    .color(c.text),
+        ui.label(
+            RichText::new(tr("Author: Jürgen Könnemann"))
+                .strong()
+                .color(c.text),
+        );
+        muted(
+            ui,
+            look,
+            tr("Open source under the MIT License."),
+            look.text_size,
+        );
+        ui.add_space(8.0);
+        let detail = |ui: &mut Ui, line: String| {
+            ui.add(
+                egui::Label::new(RichText::new(line).size(12.0).color(c.text_muted))
+                    .selectable(true)
+                    .wrap(),
             );
-            muted(ui, look, tr("Open source under the MIT License."), look.text_size);
-            ui.add_space(8.0);
-            let detail = |ui: &mut Ui, line: String| {
-                ui.add(
-                    egui::Label::new(RichText::new(line).size(12.0).color(c.text_muted))
-                        .selectable(true)
-                        .wrap(),
-                );
-            };
-            let program = match cx.app.settings.general.git_program.trim() {
-                "" => tr("git on PATH").to_owned(),
-                chosen => chosen.to_owned(),
-            };
-            let version = match git {
-                None => tr("Loading…").to_owned(),
-                Some(Ok(text)) => text.clone(),
-                Some(Err(error)) => error.clone(),
-            };
-            detail(
-                ui,
-                trf(
-                    "Git: {version} ({program})",
-                    &[("version", &version), ("program", &program)],
-                ),
-            );
-            detail(
-                ui,
-                trf(
-                    "Settings folder: {path}",
-                    &[(
-                        "path",
-                        &mergecraft_core::store::config_dir().display().to_string(),
-                    )],
-                ),
-            );
-        });
-    if response.backdrop_response.clicked() {
+        };
+        let program = match cx.app.settings.general.git_program.trim() {
+            "" => tr("git on PATH").to_owned(),
+            chosen => chosen.to_owned(),
+        };
+        let version = match git {
+            None => tr("Loading…").to_owned(),
+            Some(Ok(text)) => text.clone(),
+            Some(Err(error)) => error.clone(),
+        };
+        detail(
+            ui,
+            trf(
+                "Git: {version} ({program})",
+                &[("version", &version), ("program", &program)],
+            ),
+        );
+        detail(
+            ui,
+            trf(
+                "Settings folder: {path}",
+                &[(
+                    "path",
+                    &mergecraft_core::store::config_dir().display().to_string(),
+                )],
+            ),
+        );
+    });
+    if !matches!(answer, dialog::Answer::Open) {
         cx.send(Message::OverlayClose);
     }
 }
 
 /// Settings: its pages listed on the left, the chosen one on the right.
-fn settings(ctx: &Context, cx: &Cx) {
+fn settings(ui: &mut Ui, cx: &Cx) {
     let look = cx.look();
     let c = &look.c;
     let window = cx.app.window;
     let page = cx.app.settings_page;
-    super::settle(ctx, "settings_frames");
+    super::settle(ui.ctx(), "settings_frames");
+    // Within the share of the window the dialog shell allows (80% by 90%), less its title row,
+    // footer and padding, so the shell never has to scroll the body itself.
     let (width, height) = (
-        (window.x - 60.0).clamp(300.0, 920.0),
-        (window.y - 60.0).clamp(240.0, 680.0),
+        (window.x * 0.8 - 40.0).clamp(300.0, 920.0),
+        (window.y * 0.9 - 150.0).clamp(160.0, 600.0),
     );
-    let response = egui::Modal::new(Id::unique("settings"))
-        .backdrop_color(c.backdrop)
-        .frame(floating(look, 12).inner_margin(Margin::ZERO))
-        .show(ctx, |ui| {
-            let (_, rect) = ui.allocate_space(vec2(width, height));
-            let (head, rest) = split_y(rect, 64.0);
-            region(ui, head, |ui| {
-                bar(ui, 64.0, Color32::TRANSPARENT, 24.0, |ui| {
-                    text(ui, tr("Settings"), 22.0, c.text);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if accent(ui, look, "Done", true) {
-                            cx.send(Message::OverlayClose);
-                        }
-                    });
-                });
-            });
-            let (line, rest) = split_y(rest, 1.0);
-            fill(ui, line, c.border);
-            let (nav, rest) = split_x(rest, 210.0_f32.min(rest.width() * 0.35));
-            ui.painter().rect_filled(
-                nav,
-                egui::CornerRadius {
-                    sw: 12,
-                    ..Default::default()
-                },
-                c.panel_2,
-            );
-            let (line, content) = split_x(rest, 1.0);
-            fill(ui, line, c.border);
-            region(ui, nav.shrink2(vec2(10.0, 12.0)), |ui| {
-                // In a short window the list scrolls, so every page stays reachable.
-                scroll("settings_pages").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                    for each in SettingsPage::ALL {
-                        if settings_tab(ui, cx, each.title(), each == page) {
-                            cx.send(Message::SettingsPage(each));
-                        }
+    let buttons = vec![dialog::button(tr("Done"), DialogRole::Accept, true)];
+    let answer = dialog::modal(ui, cx, "settings", tr("Settings"), buttons, |ui| {
+        let (_, rect) = ui.allocate_space(vec2(width, height));
+        let (nav, rest) = split_x(rect, 210.0_f32.min(rect.width() * 0.35));
+        let (_, rest) = split_x(rest, 12.0);
+        let (line, content) = split_x(rest, 1.0);
+        fill(ui, line, c.border);
+        region(ui, nav, |ui| {
+            // In a short window the list scrolls, so every page stays reachable.
+            scroll("settings_pages").show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                for each in SettingsPage::ALL {
+                    if settings_tab(ui, cx, each.title(), each == page) {
+                        cx.send(Message::SettingsPage(each));
                     }
-                });
-            });
-            region(ui, content, |ui| {
-                // Always show the bar, so that it is clear when there is more below.
-                let bars = &mut ui.spacing_mut().scroll;
-                bars.dormant_handle_opacity = bars.active_handle_opacity;
-                bars.dormant_background_opacity = bars.active_background_opacity;
-                // Both ways: a page wider than the window (long translated labels, a narrow
-                // window) scrolls sideways rather than being cut off.
-                let shown = scroll(("settings", page))
-                    .hscroll(true)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        Frame::new()
-                            .inner_margin(Margin {
-                                left: 28,
-                                right: 28,
-                                top: 18,
-                                bottom: 24,
-                            })
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                                ui.label(
-                                    egui::RichText::new(tr(page.title()))
-                                        .size(18.0)
-                                        .strong()
-                                        .color(c.text),
-                                );
-                                ui.add_space(6.0);
-                                match page {
-                                    SettingsPage::Appearance => settings_appearance(ui, cx),
-                                    SettingsPage::Diffs => settings_diffs(ui, cx),
-                                    SettingsPage::Tools => settings_tools(ui, cx),
-                                    SettingsPage::Repository => settings_repository(ui, cx),
-                                    SettingsPage::Git => settings_git(ui, cx),
-                                    SettingsPage::Shortcuts => settings_shortcuts(ui, cx),
-                                }
-                            });
-                    });
-                super::widgets::scroll_shadows(ui, cx.look(), &shown);
+                }
             });
         });
-    if response.backdrop_response.clicked() {
+        region(ui, content, |ui| {
+            // Always show the bar, so that it is clear when there is more below.
+            let bars = &mut ui.spacing_mut().scroll;
+            bars.dormant_handle_opacity = bars.active_handle_opacity;
+            bars.dormant_background_opacity = bars.active_background_opacity;
+            // Both ways: a page wider than the window (long translated labels, a narrow
+            // window) scrolls sideways rather than being cut off.
+            let shown = scroll(("settings", page))
+                .hscroll(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    Frame::new()
+                        .inner_margin(Margin {
+                            left: 20,
+                            right: 20,
+                            top: 0,
+                            bottom: 12,
+                        })
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            ui.label(
+                                egui::RichText::new(tr(page.title()))
+                                    .size(16.0)
+                                    .strong()
+                                    .color(c.text),
+                            );
+                            ui.add_space(4.0);
+                            match page {
+                                SettingsPage::Appearance => settings_appearance(ui, cx),
+                                SettingsPage::Diffs => settings_diffs(ui, cx),
+                                SettingsPage::Tools => settings_tools(ui, cx),
+                                SettingsPage::Repository => settings_repository(ui, cx),
+                                SettingsPage::Git => settings_git(ui, cx),
+                                SettingsPage::Shortcuts => settings_shortcuts(ui, cx),
+                            }
+                        });
+                });
+            super::widgets::scroll_shadows(ui, cx.look(), &shown);
+        });
+    });
+    if !matches!(answer, dialog::Answer::Open) {
         cx.send(Message::OverlayClose);
     }
 }

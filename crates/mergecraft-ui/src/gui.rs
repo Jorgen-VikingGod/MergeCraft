@@ -49,6 +49,16 @@ struct Shot {
 }
 
 /// `MERGECRAFT_SHOT_REBASE_ACTIONS=pick,reword,squash,…`: unknown names are left as pick.
+/// Escape closes an open egui dropdown (a rebase step's action, say) and nothing else, as the
+/// menus do: the editor behind it stays open. `open` is whether one was open as the frame began,
+/// since it may have closed itself on the key already.
+fn escape_closes_dropdown(ctx: &egui::Context, open: bool) -> bool {
+    if open {
+        egui::Popup::close_all(ctx);
+    }
+    open
+}
+
 fn shot_rebase_plan() -> Option<Vec<&'static str>> {
     let list = std::env::var("MERGECRAFT_SHOT_REBASE_ACTIONS").ok()?;
     Some(list.split(',').map(rebase_action).collect())
@@ -207,7 +217,8 @@ impl Shell {
     }
 
     /// Reads what the window reports and tells the app about changes.
-    fn read_input(&mut self, ctx: &egui::Context) {
+    /// `dropdown`: an egui dropdown was open as the frame began (see [`escape_closes_dropdown`]).
+    fn read_input(&mut self, ctx: &egui::Context, dropdown: bool) {
         let size = ctx.content_rect().size();
         let (events, modifiers, pointer) = ctx.input(|input| {
             (
@@ -265,6 +276,9 @@ impl Shell {
             let field_key = matches!(key, egui::Key::A | egui::Key::Z | egui::Key::Y);
             let global = (modifiers.command && !(typing && field_key))
                 || matches!(key, egui::Key::Escape | egui::Key::F5 | egui::Key::F11);
+            if key == egui::Key::Escape && escape_closes_dropdown(ctx, dropdown) {
+                continue;
+            }
             if global || !typing {
                 self.handle(Message::Key(key, modifiers));
             }
@@ -479,7 +493,8 @@ impl eframe::App for Shell {
         while let Ok(message) = self.inbox.try_recv() {
             self.handle(message);
         }
-        self.read_input(&ctx);
+        let dropdown = egui::Popup::is_any_open(&ctx);
+        self.read_input(&ctx, dropdown);
         self.sync_window(&ctx);
         self.sync_watchers();
         self.take_shot(&ctx);
@@ -510,7 +525,7 @@ impl eframe::App for Shell {
             cancelled = intents.take(craft_ui::runtime::keys::Intent::Cancel);
             cancelled
         });
-        if cancelled {
+        if cancelled && !escape_closes_dropdown(&ctx, dropdown) {
             self.handle(Message::Key(egui::Key::Escape, modifiers));
         }
         if busy {

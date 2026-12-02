@@ -5,6 +5,7 @@
 
 mod changes;
 mod details;
+mod dialog;
 mod diff;
 mod frame;
 mod graph_cell;
@@ -47,6 +48,17 @@ impl<'a> Cx<'a> {
 
     pub fn c(&self) -> &'a Colors {
         &self.app.look.c
+    }
+
+    /// How many messages have been sent so far, for [`Cx::rollback`].
+    fn mark(&self) -> usize {
+        self.out.borrow().len()
+    }
+
+    /// Forgets the messages sent since `mark`: a body that craft-ui runs twice in one pass
+    /// (measuring, then drawing) keeps only what its last run sent.
+    fn rollback(&self, mark: usize) {
+        self.out.borrow_mut().truncate(mark);
     }
 
     pub fn finish(self) -> Vec<Message> {
@@ -138,10 +150,10 @@ pub fn root(ui: &mut Ui, app: &App) -> Vec<Message> {
     }
     frame::window_edges(ui, &cx);
     if let Some(overlay) = &app.overlay {
-        overlays::show(&ctx, &cx, overlay);
+        overlays::show(ui, &cx, overlay);
     }
     if let Some(form) = &app.form {
-        popups::form(&ctx, &cx, form);
+        popups::form(ui, &cx, form);
     }
     if let Some(menu) = &app.menu {
         popups::menu(ui, &cx, menu);
