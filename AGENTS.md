@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for AI coding agents working on MergeCraft, an open-source, cross-platform graphical Git client.
-Author: Jürgen Könnemann. License: MIT.
+Author: Jürgen Könnemann. License: MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`, notices in `NOTICE`).
 
 ## Architecture
 

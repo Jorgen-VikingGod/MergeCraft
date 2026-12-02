@@ -6,7 +6,7 @@ members = ["crates/mergecraft-core", "crates/mergecraft-ui"]
 version = "0.8.1"
 edition = "2024"
 rust-version = "1.95"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 authors = ["Jürgen Könnemann"]
 
 [workspace.lints.rust]
