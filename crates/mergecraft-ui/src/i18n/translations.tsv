@@ -1074,3 +1074,41 @@ Terminal	Terminal	Terminal	Terminal
 Found automatically	Automatisch gefunden	Trouvé automatiquement	Se busca automáticamente
 code, zed, subl…	code, zed, subl…	code, zed, subl…	code, zed, subl…
 The editor and the terminal are commands: $FILE stands for the file and $REPO for the repository. An editor command without either gets the file or folder last. Quote a path with spaces in it.	Editor und Terminal sind Befehle: $FILE steht für die Datei, $REPO für das Repository. Ein Editor-Befehl ohne beides bekommt die Datei oder den Ordner zuletzt angehängt. Setze einen Pfad mit Leerzeichen in Anführungszeichen.	L’éditeur et le terminal sont des commandes : $FILE désigne le fichier et $REPO le dépôt. Une commande d’éditeur sans l’un ni l’autre reçoit le fichier ou le dossier en dernier. Mettez entre guillemets un chemin qui contient des espaces.	El editor y el terminal son comandos: $FILE representa el archivo y $REPO el repositorio. Un comando de editor sin ninguno de los dos recibe el archivo o la carpeta al final. Pon entre comillas una ruta con espacios.
+Set up git flow	Git Flow einrichten	Configurer git flow	Configurar git flow
+Work is collected on the develop branch, and each release goes to the main one. Features, releases and hotfixes are branches of their own, named with these prefixes. The settings are kept where the git flow command keeps them.	Die Arbeit wird auf dem Develop-Branch gesammelt, und jedes Release geht auf den Main-Branch. Features, Releases und Hotfixes sind eigene Branches, benannt mit diesen Präfixen. Die Einstellungen liegen dort, wo auch der Befehl git flow sie ablegt.	Le travail est réuni sur la branche de développement, et chaque version va sur la branche principale. Les fonctionnalités, versions et correctifs sont des branches à part, nommées avec ces préfixes. Les réglages sont rangés là où la commande git flow les range.	El trabajo se reúne en la rama de desarrollo y cada versión va a la rama principal. Las funcionalidades, versiones y correcciones urgentes son ramas propias, nombradas con estos prefijos. Los ajustes se guardan donde los guarda el comando git flow.
+Main branch (releases)	Main-Branch (Releases)	Branche principale (versions)	Rama principal (versiones)
+Develop branch	Develop-Branch	Branche de développement	Rama de desarrollo
+Made from the main branch if it doesn't exist	Wird aus dem Main-Branch erstellt, falls es ihn nicht gibt	Créée depuis la branche principale si elle n’existe pas	Se crea desde la rama principal si no existe
+Feature prefix	Präfix für Features	Préfixe des fonctionnalités	Prefijo de funcionalidades
+Release prefix	Präfix für Releases	Préfixe des versions	Prefijo de versiones
+Hotfix prefix	Präfix für Hotfixes	Préfixe des correctifs	Prefijo de correcciones urgentes
+Tag prefix of releases	Tag-Präfix für Releases	Préfixe des étiquettes de version	Prefijo de las etiquetas de versión
+Such as v; optional	Etwa v; optional	Par exemple v ; facultatif	Por ejemplo v; opcional
+Start feature	Feature beginnen	Commencer une fonctionnalité	Empezar funcionalidad
+Start release	Release beginnen	Commencer une version	Empezar versión
+Start hotfix	Hotfix beginnen	Commencer un correctif	Empezar corrección urgente
+login-page	login-seite	page-de-connexion	pagina-de-acceso
+Checks out a new branch {prefix}… from {base}.	Checkt einen neuen Branch {prefix}… von {base} aus.	Extrait une nouvelle branche {prefix}… depuis {base}.	Crea y cambia a una rama nueva {prefix}… desde {base}.
+Finish feature	Feature abschließen	Terminer la fonctionnalité	Terminar funcionalidad
+Merges {branch} into {develop} and deletes it. If the merge stops at a conflict, resolve and commit it, then finish again.	Mergt {branch} in {develop} und löscht ihn. Hält der Merge bei einem Konflikt an, löse und committe ihn, dann schließe erneut ab.	Fusionne {branch} dans {develop} puis la supprime. Si la fusion s’arrête sur un conflit, résolvez-le et validez, puis terminez de nouveau.	Fusiona {branch} en {develop} y la elimina. Si la fusión se detiene en un conflicto, resuélvelo y haz commit, y luego termina de nuevo.
+Finish release	Release abschließen	Terminer la version	Terminar versión
+Merges {branch} into {main}, tags it {tag} there, merges it into {develop} and deletes it. If a merge stops at a conflict, resolve and commit it, then finish again: what is done already is skipped.	Mergt {branch} in {main}, setzt dort das Tag {tag}, mergt ihn in {develop} und löscht ihn. Hält ein Merge bei einem Konflikt an, löse und committe ihn, dann schließe erneut ab: Was schon erledigt ist, wird übersprungen.	Fusionne {branch} dans {main}, y pose l’étiquette {tag}, la fusionne dans {develop} puis la supprime. Si une fusion s’arrête sur un conflit, résolvez-le et validez, puis terminez de nouveau : ce qui est déjà fait est sauté.	Fusiona {branch} en {main}, la etiqueta allí como {tag}, la fusiona en {develop} y la elimina. Si una fusión se detiene en un conflicto, resuélvelo y haz commit, y luego termina de nuevo: lo ya hecho se omite.
+Finish hotfix	Hotfix abschließen	Terminer le correctif	Terminar corrección urgente
+Finish	Abschließen	Terminer	Terminar
+Tag message	Tag-Nachricht	Message de l’étiquette	Mensaje de la etiqueta
+Keep the branch	Branch behalten	Garder la branche	Conservar la rama
+Finish (git flow)…	Abschließen (Git Flow)…	Terminer (git flow)…	Terminar (git flow)…
+Git flow	Git Flow	Git flow	Git flow
+Set up git flow…	Git Flow einrichten…	Configurer git flow…	Configurar git flow…
+Start feature…	Feature beginnen…	Commencer une fonctionnalité…	Empezar funcionalidad…
+Start release…	Release beginnen…	Commencer une version…	Empezar versión…
+Start hotfix…	Hotfix beginnen…	Commencer un correctif…	Empezar corrección urgente…
+Finish {branch}…	{branch} abschließen…	Terminer {branch}…	Terminar {branch}…
+Change git flow settings…	Git-Flow-Einstellungen ändern…	Modifier les réglages git flow…	Cambiar los ajustes de git flow…
+Setting up git flow	Git Flow wird eingerichtet	Configuration de git flow	Configurando git flow
+Starting {name}	{name} wird begonnen	Démarrage de {name}	Empezando {name}
+Finishing {branch}	{branch} wird abgeschlossen	{branch} en cours de finalisation	Terminando {branch}
+Git flow is set up: work goes on {develop}, releases to {main}	Git Flow ist eingerichtet: Gearbeitet wird auf {develop}, Releases gehen auf {main}	Git flow est configuré : le travail se fait sur {develop}, les versions vont sur {main}	Git flow está configurado: se trabaja en {develop} y las versiones van a {main}
+Started {name}	{name} begonnen	{name} commencée	{name} empezada
+Finished {branch}	{branch} abgeschlossen	{branch} terminée	{branch} terminada
+Set up	Einrichten	Configurer	Configurar

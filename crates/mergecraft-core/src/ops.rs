@@ -2653,3 +2653,170 @@ pub async fn update_submodules(repo: &str, progress: Option<&Progress>) -> Resul
     let args = ["submodule", "update", "--init", "--recursive", "--progress"];
     Ok(ok(&run(repo, &args, with_progress(progress)).await?))
 }
+
+/// Sets git flow up: its branch names and prefixes go into the config, and the develop branch
+/// is made from the main one when it doesn't exist yet.
+pub async fn gitflow_init(repo: &str, flow: &GitFlow) -> Result<OpResult> {
+    for (key, value) in flow.config() {
+        check_ref(value)?;
+        if value.chars().any(char::is_whitespace) {
+            return Err(Error::Validation(format!(
+                "{key} can't have spaces in it: {value}"
+            )));
+        }
+    }
+    if flow.main.is_empty() || flow.develop.is_empty() {
+        return Err(Error::Validation(
+            "Name the main and the develop branch".to_owned(),
+        ));
+    }
+    if flow.main == flow.develop {
+        return Err(Error::Validation(
+            "The main and the develop branch must differ".to_owned(),
+        ));
+    }
+    if [&flow.feature, &flow.release, &flow.hotfix]
+        .iter()
+        .any(|prefix| prefix.is_empty())
+    {
+        return Err(Error::Validation(
+            "Give features, releases and hotfixes a prefix each".to_owned(),
+        ));
+    }
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    let main = format!("refs/heads/{}", flow.main);
+    if !ref_exists(repo, &main).await? {
+        return invalid(format!(
+            "There is no branch {}; commit something on it first",
+            flow.main
+        ));
+    }
+    for (key, value) in flow.config() {
+        git(repo, &["config", "--local", key, value]).await?;
+    }
+    let develop = format!("refs/heads/{}", flow.develop);
+    if !ref_exists(repo, &develop).await? {
+        git(repo, &["branch", "--no-track", &flow.develop, &flow.main]).await?;
+    }
+    Ok(OpResult {
+        ok: true,
+        conflicts: false,
+        message: String::new(),
+        operation: None,
+        files: None,
+    })
+}
+
+async fn ref_exists(repo: &str, full: &str) -> Result<bool> {
+    Ok(git_unchecked(repo, &["rev-parse", "-q", "--verify", full])
+        .await?
+        .code
+        == 0)
+}
+
+async fn flow_of(repo: &str) -> Result<GitFlow> {
+    match queries::gitflow(repo).await? {
+        Some(flow) => Ok(flow),
+        None => invalid("Git flow isn't set up in this repository"),
+    }
+}
+
+/// Starts a feature, release or hotfix: its branch, from develop (a hotfix from main) or
+/// from `base`, checked out. Uncommitted changes come along, as with any new branch.
+pub async fn gitflow_start(
+    repo: &str,
+    kind: FlowKind,
+    name: &str,
+    base: Option<&str>,
+) -> Result<OpResult> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Validation("Enter a name".to_owned()));
+    }
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    let flow = flow_of(repo).await?;
+    let branch = format!("{}{name}", flow.prefix(kind));
+    let start = check_ref(base.unwrap_or(flow.base(kind)))?;
+    if ref_exists(repo, &format!("refs/heads/{branch}")).await? {
+        return invalid(format!("{branch} exists already"));
+    }
+    Ok(ok(&git(repo, &["switch", "-c", &branch, start]).await?))
+}
+
+/// How a git flow branch is finished.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FinishOptions {
+    /// The message of a release's or hotfix's tag; `None` gives "Release 1.2" or "Hotfix 1.2.1".
+    pub tag_message: Option<String>,
+    /// Keeps the branch once it is merged everywhere.
+    pub keep_branch: bool,
+}
+
+/// Finishes a feature (merged into develop), or a release or hotfix (merged into main, tagged
+/// there, then merged into develop), and deletes its branch. Each merge makes a merge commit.
+/// A step already done is skipped, so after a conflict is resolved and committed, finishing
+/// again goes on where it stopped.
+pub async fn gitflow_finish(repo: &str, branch: &str, options: &FinishOptions) -> Result<OpResult> {
+    let branch = check_ref(branch)?;
+    let lock = repo_lock(repo);
+    let _guard = lock.lock().await;
+    let flow = flow_of(repo).await?;
+    let Some((kind, name)) = flow.kind_of(branch) else {
+        return invalid(format!(
+            "{branch} isn't a git flow feature, release or hotfix"
+        ));
+    };
+    let status = queries::status(repo).await?;
+    if status.operation.is_some() {
+        return invalid("Finish the merge, rebase or cherry-pick in progress first");
+    }
+    if !status.staged.is_empty()
+        || status.unstaged.iter().any(|file| file.status != "?")
+        || !status.conflicts.is_empty()
+    {
+        return invalid("Commit or stash your changes first");
+    }
+    let mut output = Vec::new();
+    for (step, target) in flow.targets(kind).into_iter().enumerate() {
+        let merged = git_unchecked(repo, &["merge-base", "--is-ancestor", branch, target])
+            .await?
+            .code
+            == 0;
+        if !merged {
+            git(repo, &["switch", "--quiet", target]).await?;
+            let message = format!("Merge branch '{branch}' into {target}");
+            let args = ["merge", "--no-ff", "-m", &message, branch];
+            let result = may_conflict(repo, &args, Options::default()).await?;
+            if !result.ok {
+                return Ok(result);
+            }
+            output.push(result.message);
+        }
+        // A release or hotfix is tagged on main, before it goes back to develop.
+        if step == 0 && kind != FlowKind::Feature {
+            let tag = format!("{}{name}", flow.version_tag);
+            check_ref(&tag)?;
+            if !ref_exists(repo, &format!("refs/tags/{tag}")).await? {
+                let message = options.tag_message.clone().unwrap_or_else(|| match kind {
+                    FlowKind::Hotfix => format!("Hotfix {name}"),
+                    _ => format!("Release {name}"),
+                });
+                git(repo, &["tag", "-a", "-m", &message, &tag, target]).await?;
+            }
+        }
+    }
+    // Ends on develop, where work goes on.
+    git(repo, &["switch", "--quiet", &flow.develop]).await?;
+    if !options.keep_branch {
+        git(repo, &["branch", "-d", branch]).await?;
+    }
+    Ok(OpResult {
+        ok: true,
+        conflicts: false,
+        message: output.join("\n"),
+        operation: None,
+        files: None,
+    })
+}

@@ -4805,3 +4805,57 @@ async fn commits_branches_and_tags_link_to_the_remotes_website() {
     let items = app.menu.as_ref().unwrap().items.clone();
     assert!(opens(&items, base.to_owned()));
 }
+
+#[tokio::test]
+async fn git_flow_is_set_up_and_a_feature_started_and_finished_from_the_menus() {
+    let f = fixture();
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    let Some(Some(setup)) = find_entry(&items, "Set up git flow…") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, setup).await;
+    let form = app.form.as_ref().unwrap();
+    assert_eq!(form.title, "Set up git flow");
+    assert_eq!(form.values().text("main"), "main", "the main branch found");
+    assert_eq!(form.values().text("develop"), "develop");
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(
+        f.git(&["config", "gitflow.branch.develop"]).trim(),
+        "develop"
+    );
+    assert!(
+        app.current().unwrap().refs.gitflow.is_some(),
+        "read with the refs"
+    );
+
+    drive(
+        &mut app,
+        Message::Action(Action::GitFlowStart(
+            mergecraft_core::model::FlowKind::Feature,
+        )),
+    )
+    .await;
+    drive(&mut app, Message::FormText(0, "new menu".into())).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(
+        f.git(&["branch", "--show-current"]).trim(),
+        "feature/new-menu"
+    );
+    f.commit("menu.txt", "menu\n", "add the menu");
+    drive(&mut app, Message::Refresh).await;
+
+    drive(&mut app, Message::OpenMenu(MenuRequest::Repository)).await;
+    let items = app.menu.as_ref().unwrap().items.clone();
+    let Some(Some(finish)) = find_entry(&items, "Finish feature/new-menu…") else {
+        panic!("{:?}", labels(&items))
+    };
+    drive(&mut app, finish).await;
+    assert_eq!(app.form.as_ref().unwrap().title, "Finish feature");
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "develop");
+    assert!(f.git(&["branch", "--list", "feature/new-menu"]).is_empty());
+    assert_eq!(f.read("menu.txt"), "menu\n");
+    assert!(toast_kinds(&app).contains(&ToastKind::Success));
+}

@@ -58,6 +58,10 @@ pub enum Action {
     Maintenance,
     LockWorktree(String),
     RemoveSubmodule(String),
+    GitFlowInit,
+    GitFlowStart(mergecraft_core::model::FlowKind),
+    /// Finishes this feature, release or hotfix branch.
+    GitFlowFinish(String),
     /// Asks for a new URL of the submodule at this path, once its current one is read.
     SubmoduleSetUrl(String),
     SubmoduleUrlLoaded(String, Result<Option<String>, String>),
@@ -756,6 +760,104 @@ impl App {
                     ))
                     .field(Field::text("url", "URL", &url).required().hint("https://… or git@…")),
                 )
+            }
+            Action::GitFlowInit => {
+                let has = |name: &str| tab.refs.local.iter().any(|branch| branch.name == name);
+                let flow = tab.refs.gitflow.clone().unwrap_or_else(|| {
+                    let main = ["main", "master"]
+                        .into_iter()
+                        .find(|name| has(name))
+                        .map(str::to_owned)
+                        .or_else(|| current.clone())
+                        .unwrap_or_else(|| "main".to_owned());
+                    mergecraft_core::model::GitFlow { main, ..Default::default() }
+                });
+                let form = Form::new("Set up git flow", "Set up", |values: &Values| {
+                    run(Command::GitFlowInit {
+                        flow: mergecraft_core::model::GitFlow {
+                            main: values.text("main").trim().to_owned(),
+                            develop: values.text("develop").trim().to_owned(),
+                            feature: values.text("feature").trim().to_owned(),
+                            release: values.text("release").trim().to_owned(),
+                            hotfix: values.text("hotfix").trim().to_owned(),
+                            version_tag: values.text("tag").trim().to_owned(),
+                        },
+                    })
+                })
+                .message("Work is collected on the develop branch, and each release goes to the main one. Features, releases and hotfixes are branches of their own, named with these prefixes. The settings are kept where the git flow command keeps them.")
+                .field(Field::text("main", "Main branch (releases)", &flow.main).required())
+                .field(Field::text("develop", "Develop branch", &flow.develop).required().hint("Made from the main branch if it doesn't exist"))
+                .field(Field::text("feature", "Feature prefix", &flow.feature).required())
+                .field(Field::text("release", "Release prefix", &flow.release).required())
+                .field(Field::text("hotfix", "Hotfix prefix", &flow.hotfix).required())
+                .field(Field::text("tag", "Tag prefix of releases", &flow.version_tag).hint("Such as v; optional"));
+                self.ask(form)
+            }
+            Action::GitFlowStart(kind) => {
+                use mergecraft_core::model::FlowKind;
+                let Some(flow) = tab.refs.gitflow.clone() else {
+                    return Task::none();
+                };
+                let (title, hint) = match kind {
+                    FlowKind::Feature => ("Start feature", "login-page"),
+                    FlowKind::Release => ("Start release", "1.2.0"),
+                    FlowKind::Hotfix => ("Start hotfix", "1.2.1"),
+                };
+                let form = Form::new(title, "Start", move |values: &Values| {
+                    let name = values.text("name").split_whitespace().collect::<Vec<_>>().join("-");
+                    run(Command::GitFlowStart { kind, name })
+                })
+                .message(&trf(
+                    "Checks out a new branch {prefix}… from {base}.",
+                    &[("prefix", flow.prefix(kind)), ("base", flow.base(kind))],
+                ))
+                .field(Field::text("name", "Name", "").required().hint(hint));
+                self.ask(form)
+            }
+            Action::GitFlowFinish(branch) => {
+                use mergecraft_core::model::FlowKind;
+                let Some(flow) = tab.refs.gitflow.clone() else {
+                    return Task::none();
+                };
+                let Some((kind, name)) = flow.kind_of(&branch).map(|(kind, name)| (kind, name.to_owned())) else {
+                    return Task::none();
+                };
+                let target = branch.clone();
+                let tag = format!("{}{name}", flow.version_tag);
+                let values = [("branch", branch.as_str()), ("main", flow.main.as_str()), ("tag", tag.as_str()), ("develop", flow.develop.as_str())];
+                let (title, message) = match kind {
+                    FlowKind::Feature => (
+                        "Finish feature",
+                        trf("Merges {branch} into {develop} and deletes it. If the merge stops at a conflict, resolve and commit it, then finish again.", &values),
+                    ),
+                    FlowKind::Release => (
+                        "Finish release",
+                        trf("Merges {branch} into {main}, tags it {tag} there, merges it into {develop} and deletes it. If a merge stops at a conflict, resolve and commit it, then finish again: what is done already is skipped.", &values),
+                    ),
+                    FlowKind::Hotfix => (
+                        "Finish hotfix",
+                        trf("Merges {branch} into {main}, tags it {tag} there, merges it into {develop} and deletes it. If a merge stops at a conflict, resolve and commit it, then finish again: what is done already is skipped.", &values),
+                    ),
+                };
+                let mut form = Form::new(title, "Finish", move |values: &Values| {
+                    run(Command::GitFlowFinish {
+                        branch: target.clone(),
+                        options: ops::FinishOptions {
+                            tag_message: values.opt("tag"),
+                            keep_branch: values.check("keep"),
+                        },
+                    })
+                })
+                .message(&message);
+                if kind != FlowKind::Feature {
+                    let default = match kind {
+                        FlowKind::Hotfix => format!("Hotfix {name}"),
+                        _ => format!("Release {name}"),
+                    };
+                    form = form.field(Field::text("tag", "Tag message", &default));
+                }
+                form = form.field(Field::check("keep", "Keep the branch", false));
+                self.ask(form)
             }
             Action::LfsPrune => self.ask(Form::confirm(
                 "Delete unneeded LFS copies",
@@ -1970,6 +2072,17 @@ fn local_ref_items(tab: &RepoTab, branch: &LocalBranch, copy_name: bool) -> Vec<
         "Set upstream…",
         act(Action::SetUpstream(name.clone())),
     )];
+    if tab
+        .refs
+        .gitflow
+        .as_ref()
+        .is_some_and(|flow| flow.kind_of(&name).is_some())
+    {
+        more.push(MenuItem::entry(
+            "Finish (git flow)…",
+            act(Action::GitFlowFinish(name.clone())),
+        ));
+    }
     // A branch checked out somewhere already can't be checked out in another worktree.
     let elsewhere = tab
         .refs
@@ -2528,6 +2641,7 @@ fn repository_items(tab: &RepoTab, tools: &ToolLabels) -> Vec<MenuItem> {
             run(Command::UpdateSubmodules),
         ));
     }
+    items.push(MenuItem::sub("Git flow", gitflow_items(tab)));
     if let Some(lfs) = &tab.refs.lfs {
         let mut lfs_items = Vec::new();
         if !lfs.installed {
@@ -2573,6 +2687,42 @@ fn repository_items(tab: &RepoTab, tools: &ToolLabels) -> Vec<MenuItem> {
             Message::OpenLink(web.base.clone()),
         ));
     }
+    items
+}
+
+/// Git flow's submenu: setting it up, or starting and finishing its branches.
+fn gitflow_items(tab: &RepoTab) -> Vec<MenuItem> {
+    use mergecraft_core::model::FlowKind;
+    let Some(flow) = &tab.refs.gitflow else {
+        return vec![MenuItem::entry(
+            "Set up git flow…",
+            act(Action::GitFlowInit),
+        )];
+    };
+    let mut items = vec![
+        MenuItem::entry(
+            "Start feature…",
+            act(Action::GitFlowStart(FlowKind::Feature)),
+        ),
+        MenuItem::entry(
+            "Start release…",
+            act(Action::GitFlowStart(FlowKind::Release)),
+        ),
+        MenuItem::entry("Start hotfix…", act(Action::GitFlowStart(FlowKind::Hotfix))),
+    ];
+    if let Some(current) = tab.current_branch()
+        && flow.kind_of(current).is_some()
+    {
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::entry(
+            trf("Finish {branch}…", &[("branch", current)]),
+            act(Action::GitFlowFinish(current.to_owned())),
+        ));
+    }
+    items.extend([
+        MenuItem::Separator,
+        MenuItem::entry("Change git flow settings…", act(Action::GitFlowInit)),
+    ]);
     items
 }
 

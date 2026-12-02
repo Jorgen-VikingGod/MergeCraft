@@ -1154,6 +1154,7 @@ pub async fn refs(repo: &str) -> Result<Refs> {
         || config.iter().any(|(key, value)| {
             key.starts_with("remote.") && key.ends_with(".promisor") && config_true(value)
         });
+    data.gitflow = GitFlow::from_config(value);
     let lfs_files = lfs_files?;
     if lfs_found? {
         let files = match lfs_files {
@@ -1200,6 +1201,19 @@ const LFS_TRACKED_ATTRIBUTE_FILES: [&str; 5] = [
     "--",
     ":(glob)**/.gitattributes",
 ];
+
+/// Git flow's settings here, read from the config alone; `None` when it isn't set up.
+pub async fn gitflow(repo: &str) -> Result<Option<GitFlow>> {
+    let config = git_unchecked(repo, &["config", "--list", "-z"]).await?;
+    let config = config_entries(&config.out());
+    Ok(GitFlow::from_config(|key: &str| {
+        config
+            .iter()
+            .rev()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }))
+}
 
 /// The URL `.gitmodules` gives the submodule at `path`; `None` when no entry names that path.
 /// A submodule's name and path usually agree, but needn't: the entry is found by its path.

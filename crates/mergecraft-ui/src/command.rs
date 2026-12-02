@@ -1,6 +1,6 @@
 //! Every git operation the UI can start, as data: what to run and how to describe it.
 
-use mergecraft_core::model::{CommitOptions, OpResult, RebaseStep};
+use mergecraft_core::model::{CommitOptions, FlowKind, GitFlow, OpResult, RebaseStep};
 use mergecraft_core::parsers::Selection;
 use mergecraft_core::runner::Progress;
 use mergecraft_core::undo::Mode;
@@ -349,6 +349,18 @@ pub enum Command {
     FixupCommit {
         sha: String,
     },
+    GitFlowInit {
+        flow: GitFlow,
+    },
+    /// Starts a feature, release or hotfix called `name` (without its prefix).
+    GitFlowStart {
+        kind: FlowKind,
+        name: String,
+    },
+    GitFlowFinish {
+        branch: String,
+        options: ops::FinishOptions,
+    },
     /// `label` is the English label of what is undone, for the messages.
     Undo {
         label: String,
@@ -487,6 +499,9 @@ impl Command {
             Self::SparseSet { .. } | Self::SparseOff => "Changing the sparse checkout".into(),
             Self::ForcePushOver { .. } => "Force pushing".into(),
             Self::BisectReset => "Ending bisect".into(),
+            Self::GitFlowInit { .. } => "Setting up git flow".into(),
+            Self::GitFlowStart { name, .. } => trf("Starting {name}", &[("name", name)]),
+            Self::GitFlowFinish { branch, .. } => trf("Finishing {branch}", &[("branch", branch)]),
             Self::Undo { .. } => "Undoing".into(),
             Self::Redo { .. } => "Redoing".into(),
         };
@@ -608,6 +623,12 @@ impl Command {
                 "Fixup commit for {commit} created; an interactive rebase with autosquash folds it in",
                 &[("commit", short_sha(sha))],
             ),
+            Self::GitFlowInit { flow } => trf(
+                "Git flow is set up: work goes on {develop}, releases to {main}",
+                &[("develop", &flow.develop), ("main", &flow.main)],
+            ),
+            Self::GitFlowStart { name, .. } => trf("Started {name}", &[("name", name)]),
+            Self::GitFlowFinish { branch, .. } => trf("Finished {branch}", &[("branch", branch)]),
             Self::Undo { label } => trf("Undone: {action}", &[("action", tr(label))]),
             Self::Redo { label } => trf("Redone: {action}", &[("action", tr(label))]),
             Self::RestoreDiscard { .. } => "Discarded changes restored".into(),
@@ -1072,6 +1093,11 @@ impl Command {
                 ops::bisect_mark(repo, verdict, sha.as_deref()).await
             }
             Self::BisectReset => ops::bisect_reset(repo).await,
+            Self::GitFlowInit { flow } => ops::gitflow_init(repo, &flow).await,
+            Self::GitFlowStart { kind, name } => ops::gitflow_start(repo, kind, &name, None).await,
+            Self::GitFlowFinish { branch, options } => {
+                ops::gitflow_finish(repo, &branch, &options).await
+            }
             Self::Undo { .. } => ops::undo(repo).await.map(|_| done()),
             Self::Redo { .. } => ops::redo(repo).await.map(|_| done()),
         }

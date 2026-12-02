@@ -3892,3 +3892,166 @@ async fn one_lfs_file_is_downloaded_and_unneeded_copies_pruned() {
     assert!(pointer("other.bin"), "only the file asked for");
     ops::lfs_prune(repo, None).await.unwrap();
 }
+
+#[tokio::test]
+async fn git_flow_starts_and_finishes_features_releases_and_hotfixes() {
+    let f = Fixture::with_history();
+    assert!(queries::gitflow(&f.repo).await.unwrap().is_none());
+    assert!(
+        ops::gitflow_start(&f.repo, FlowKind::Feature, "x", None)
+            .await
+            .is_err(),
+        "not set up yet"
+    );
+    let same = GitFlow {
+        develop: "main".into(),
+        ..GitFlow::default()
+    };
+    assert!(matches!(
+        ops::gitflow_init(&f.repo, &same).await,
+        Err(Error::Validation(_))
+    ));
+    let flow = GitFlow {
+        version_tag: "v".into(),
+        ..GitFlow::default()
+    };
+    ops::gitflow_init(&f.repo, &flow).await.unwrap();
+    assert_eq!(queries::gitflow(&f.repo).await.unwrap(), Some(flow.clone()));
+    assert_eq!(
+        queries::refs(&f.repo).await.unwrap().gitflow,
+        Some(flow.clone()),
+        "the refs read it with the rest of the config"
+    );
+    let main = f.git(&["rev-parse", "main"]).trim().to_owned();
+    assert_eq!(f.git(&["rev-parse", "develop"]).trim(), main);
+    // Setting it up again keeps develop where it is.
+    f.git(&["switch", "-q", "develop"]);
+    f.commit("d.txt", "dev\n", "on develop");
+    ops::gitflow_init(&f.repo, &flow).await.unwrap();
+    assert_ne!(f.git(&["rev-parse", "develop"]).trim(), main);
+
+    // A feature: from develop, back into develop with a merge commit, then deleted.
+    ops::gitflow_start(&f.repo, FlowKind::Feature, "login", None)
+        .await
+        .unwrap();
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "feature/login");
+    assert!(
+        ops::gitflow_start(&f.repo, FlowKind::Feature, "login", None)
+            .await
+            .is_err(),
+        "only once"
+    );
+    f.commit("login.txt", "login\n", "add login");
+    f.write("login.txt", "dirty\n");
+    assert!(matches!(
+        ops::gitflow_finish(&f.repo, "feature/login", &Default::default()).await,
+        Err(Error::Invalid(_))
+    ));
+    f.git(&["checkout", "--", "login.txt"]);
+    let result = ops::gitflow_finish(&f.repo, "feature/login", &Default::default())
+        .await
+        .unwrap();
+    assert!(result.ok, "{}", result.message);
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "develop");
+    assert_eq!(
+        f.git(&["log", "-1", "--format=%s"]).trim(),
+        "Merge branch 'feature/login' into develop"
+    );
+    assert!(f.git(&["branch", "--list", "feature/login"]).is_empty());
+    assert!(
+        ops::gitflow_finish(&f.repo, "main", &Default::default())
+            .await
+            .is_err(),
+        "main is no flow branch"
+    );
+
+    // A release: into main, tagged there, and back into develop.
+    ops::gitflow_start(&f.repo, FlowKind::Release, "1.0", None)
+        .await
+        .unwrap();
+    f.commit("VERSION", "1.0\n", "version 1.0");
+    let options = ops::FinishOptions {
+        tag_message: Some("First release".into()),
+        keep_branch: false,
+    };
+    let result = ops::gitflow_finish(&f.repo, "release/1.0", &options)
+        .await
+        .unwrap();
+    assert!(result.ok, "{}", result.message);
+    assert_eq!(
+        f.git(&["log", "-1", "--format=%s", "main"]).trim(),
+        "Merge branch 'release/1.0' into main"
+    );
+    assert_eq!(
+        f.git(&["tag", "-l", "--format=%(contents:subject)", "v1.0"])
+            .trim(),
+        "First release"
+    );
+    assert_eq!(
+        f.git(&["rev-parse", "v1.0^{commit}"]),
+        f.git(&["rev-parse", "main"])
+    );
+    assert!(f.read("VERSION").contains("1.0"), "develop has the release");
+    assert_eq!(
+        f.git(&["log", "-1", "--format=%s", "develop"]).trim(),
+        "Merge branch 'release/1.0' into develop"
+    );
+
+    // A hotfix from main, whose change conflicts with develop's.
+    f.commit("a.txt", "develop's line\n", "develop changes a");
+    ops::gitflow_start(&f.repo, FlowKind::Hotfix, "1.0.1", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.git(&["merge-base", "HEAD", "main"]),
+        f.git(&["rev-parse", "main"]),
+        "from main"
+    );
+    f.commit("a.txt", "hotfix's line\n", "fix a");
+    let result = ops::gitflow_finish(&f.repo, "hotfix/1.0.1", &Default::default())
+        .await
+        .unwrap();
+    assert!(result.conflicts, "develop conflicts");
+    assert!(
+        f.git(&["tag", "-l", "v1.0.1"]).contains("v1.0.1"),
+        "main is tagged already"
+    );
+    f.write("a.txt", "both lines\n");
+    f.git(&["add", "a.txt"]);
+    f.git(&["commit", "-q", "--no-edit"]);
+    // Finishing again goes on: nothing merged twice, the branch deleted.
+    let main_before = f.git(&["rev-parse", "main"]);
+    let result = ops::gitflow_finish(&f.repo, "hotfix/1.0.1", &Default::default())
+        .await
+        .unwrap();
+    assert!(result.ok, "{}", result.message);
+    assert_eq!(f.git(&["rev-parse", "main"]), main_before);
+    assert!(f.git(&["branch", "--list", "hotfix/1.0.1"]).is_empty());
+    assert_eq!(f.git(&["branch", "--show-current"]).trim(), "develop");
+}
+
+#[test]
+fn git_flow_names_its_branches_by_prefix() {
+    let flow = GitFlow::default();
+    assert_eq!(
+        flow.kind_of("feature/a/b"),
+        Some((FlowKind::Feature, "a/b"))
+    );
+    assert_eq!(flow.kind_of("hotfix/1.2"), Some((FlowKind::Hotfix, "1.2")));
+    assert_eq!(flow.kind_of("feature/"), None);
+    assert_eq!(flow.kind_of("develop"), None);
+    assert_eq!(flow.base(FlowKind::Hotfix), "main");
+    assert_eq!(flow.targets(FlowKind::Release), ["main", "develop"]);
+    let read = GitFlow::from_config(|key| match key {
+        "gitflow.branch.develop" => Some("dev"),
+        "gitflow.branch.master" => Some("master"),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(
+        (read.main.as_str(), read.develop.as_str()),
+        ("master", "dev")
+    );
+    assert_eq!(read.feature, "feature/", "a default for what isn't set");
+    assert_eq!(GitFlow::from_config(|_| None), None);
+}
