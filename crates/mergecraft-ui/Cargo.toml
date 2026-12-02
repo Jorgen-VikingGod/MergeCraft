@@ -13,20 +13,20 @@ path = "src/main.rs"
 
 [dependencies]
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to the same commit of https://github.com/storytold/craft-libs 
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["ui"] }
-craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-host = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["egui"] }
-craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["appearance"] }
-craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["ui"] }
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf" }
-craft-window = { git = "https://github.com/storytold/craft-libs", rev = "9949e08d6f29b6c4462f14af1d5007acac163dbf", features = ["ui"] }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b", features = ["ui"] }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b", features = ["egui"] }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b", features = ["appearance"] }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b", features = ["ui"] }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b" }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "18ef25250134ae260d7d5073a320d1c762daaa7b", features = ["ui"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 mergecraft-core = { path = "../mergecraft-core" }
 eframe = { version = "=0.37.0", default-features = false, features = [
