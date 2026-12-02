@@ -224,6 +224,33 @@ impl Screen {
         self.frame(app, Vec::new())
     }
 
+    /// Double-clicks at `at` and gives the messages that caused.
+    fn double_click(&self, app: &App, at: Pos2) -> Vec<Message> {
+        let press = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(app, vec![Event::PointerMoved(at)]);
+        let mut messages = Vec::new();
+        for pressed in [true, false, true, false] {
+            messages.extend(self.frame(app, vec![press(pressed)]).messages);
+        }
+        // Let a menu the click opened go again.
+        self.frame(
+            app,
+            vec![Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        messages
+    }
+
     /// Clicks the first text containing `wanted` and gives the messages that caused.
     fn click(&self, app: &App, wanted: &str, button: PointerButton) -> Vec<Message> {
         let at = self
@@ -1548,7 +1575,7 @@ async fn saved_tabs_open_in_their_order_with_the_saved_one_in_front() {
 }
 
 #[tokio::test]
-async fn f11_and_the_view_menu_toggle_full_screen_without_a_title_bar() {
+async fn f11_and_the_view_menu_toggle_full_screen_and_the_title_bar_holds_the_menus() {
     use mergecraft_ui::app::{Effect, WindowAction};
     let f = fixture();
     let mut app = opened(&f, true).await;
@@ -1577,21 +1604,34 @@ async fn f11_and_the_view_menu_toggle_full_screen_without_a_title_bar() {
     ));
     assert_eq!(*mark, mergecraft_ui::menu::Mark::Check(false));
 
-    // Once the window is full screen (the shell reads that from it), the app draws no title bar.
-    app.frame = mergecraft_ui::window::decide(false).frame;
-    let title = "demo-repo - MergeCraft";
-    let shown = Screen::new().show(&app);
-    let with_bar = shown.texts.iter().any(|(text, _)| text == title);
-    app.fullscreen = true;
-    let shown = Screen::new().show(&app);
+    // With the app's own title bar, the menus and tabs sit in it, between the window buttons: a
+    // double click on its empty part maximizes the window, one on a tab doesn't. (The menu bar
+    // has no titles here: the runtime lays it out, which tests don't run.)
+    use craft_window::policy::{CaptionFamily, Captions, Frame};
+    app.frame = Frame::Integrated(Captions {
+        family: CaptionFamily::Windows,
+        layout: craft_window::Layout::default(),
+    });
+    let screen = Screen::new();
+    let shown = screen.show(&app);
+    let name = shown.find("MergeCraft").expect("the app's row is drawn");
+    assert!(name.center().y < 40.0, "the app's row is the title bar");
+    let tab = shown.find("demo-repo").expect("the tab is drawn");
     assert!(
-        !shown.texts.iter().any(|(text, _)| text == title),
-        "no title bar"
+        (tab.center().y - name.center().y).abs() < 4.0,
+        "the tab is in it too"
     );
-    // Where this machine chose the system's title bar there was none to begin with.
-    if !matches!(app.frame, craft_window::policy::Frame::Native) {
-        assert!(with_bar, "the title bar shows outside full screen");
-    }
+    let empty = egui::pos2(900.0, name.center().y);
+    let maximize = |messages: &[Message]| {
+        messages
+            .iter()
+            .any(|m| matches!(m, Message::Window(WindowAction::ToggleMaximize)))
+    };
+    assert!(maximize(&screen.double_click(&app, empty)));
+    assert!(!maximize(&screen.double_click(&app, tab.center())));
+    // Once the window is full screen (the shell reads that from it), there is no title bar.
+    app.fullscreen = true;
+    assert!(!maximize(&screen.double_click(&app, empty)), "no title bar");
 }
 
 /// A repository on main with a second branch, and a change to a tracked file.

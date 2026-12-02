@@ -186,8 +186,9 @@ Craft apps.
 - **Light and dark** theme that follows the system, zoom, keyboard shortcuts, and a menu bar with the
   shortcut beside each command.
 - **Languages**: English, German, French and Spanish (*View › Language*, or the system's language).
-- **Its own title bar** on most desktops, with the window buttons in the desktop's look and order (GNOME,
-  KDE, Windows); on macOS the traffic lights sit in it, and tiling window managers keep their own frame.
+- **Its own title bar** on most desktops, which holds the menus and the tabs, with the window buttons in
+  the desktop's look and order (GNOME, KDE, Windows); on macOS the traffic lights sit in it, and tiling
+  window managers keep their own frame.
   *View › Use system title bar* gives the frame to the system. The window opens with the size and place it
   had last time.
 - **Live refresh** through file watching.

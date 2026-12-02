@@ -1,18 +1,18 @@
 //! The window's own title bar and edges, when the app draws them (craft-window decides; see
-//! `window.rs`): the title in the middle and the window buttons where the desktop puts them, in
-//! its look (Adwaita, Breeze, Windows, generic), or room for the traffic lights on macOS.
+//! `window.rs`): the app's row with its menus and tabs, and the window buttons where the desktop
+//! puts them, in its look (Adwaita, Breeze, Windows, generic), or room for the traffic lights on
+//! macOS.
 
 use craft_window::policy::{CaptionFamily, Frame};
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense, Stroke,
-    StrokeKind, Ui, vec2,
+    Color32, CornerRadius, CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense, Stroke, StrokeKind,
+    Ui, vec2,
 };
 
 use super::Cx;
 use crate::app::{Message, WindowAction};
 use craft_window::Button;
 
-const HEIGHT: f32 = 36.0;
 pub const RADIUS: u8 = 10;
 /// The resize handles along the window's edges. Scroll bars sit further in (theme.rs).
 const EDGE: f32 = 4.0;
@@ -128,20 +128,20 @@ fn window_button(ui: &mut Ui, cx: &Cx, bar: Rect, x: f32, family: CaptionFamily,
     }
 }
 
-/// The top row of the window, when the app draws it. Dragging the empty part moves the window;
-/// a double click does what the system does.
-pub fn title_bar(ui: &mut Ui, cx: &Cx) {
+/// Whether the app draws the window's title bar: not when the system does, nor in full screen.
+pub fn draws_title_bar(app: &crate::app::App) -> bool {
+    !matches!(app.frame, Frame::Native) && !app.fullscreen
+}
+
+/// The window's title bar, when the app draws it: one row that holds the app's own row (`add`:
+/// its name, the menus and the tabs) between the window buttons, or after the traffic lights on
+/// macOS. Dragging an empty part moves the window; a double click does what the system does.
+pub fn title_bar(ui: &mut Ui, cx: &Cx, height: f32, color: Color32, add: impl FnOnce(&mut Ui)) {
     let height = match &cx.app.frame {
-        Frame::Native => return,
-        // Tall enough that the traffic lights sit centred in it.
-        Frame::Inset(inset) => (inset.centre_from_top * 2.0).max(28.0),
-        Frame::Integrated(_) => HEIGHT,
+        // At least tall enough that the traffic lights sit in it.
+        Frame::Inset(inset) => (inset.centre_from_top * 2.0).max(height),
+        _ => height,
     };
-    if cx.app.fullscreen {
-        return;
-    }
-    let look = cx.look();
-    let c = &look.c;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let corner = if cx.app.rounded() { RADIUS } else { 0 };
     ui.painter().rect_filled(
@@ -152,36 +152,51 @@ pub fn title_bar(ui: &mut Ui, cx: &Cx) {
             sw: 0,
             se: 0,
         },
-        c.titlebar,
+        color,
     );
-    ui.painter().line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0, c.border),
-    );
-    // Before the buttons, so they sit on top and take their own clicks.
+    // First, so that what the row holds sits on top and takes its own clicks.
     drag_area(ui, cx, rect);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        cx.app.title(),
-        look.ui(13.5),
-        c.text,
-    );
-    if let Frame::Integrated(captions) = &cx.app.frame {
-        let w = slot(captions.family);
-        let pad = if captions.family == CaptionFamily::Windows {
-            0.0
-        } else {
-            7.0
-        };
-        for (i, kind) in captions.layout.left.iter().enumerate() {
-            let x = rect.left() + pad + i as f32 * w;
-            window_button(ui, cx, rect, x, captions.family, *kind);
+    // The room the window buttons or the traffic lights keep at each end.
+    let (mut left, mut right) = (0.0, 0.0);
+    let mut buttons = Vec::new();
+    match &cx.app.frame {
+        Frame::Inset(inset) if inset.lights_right => right = inset.leading,
+        Frame::Inset(inset) => left = inset.leading,
+        Frame::Integrated(captions) => {
+            let w = slot(captions.family);
+            let pad = if captions.family == CaptionFamily::Windows {
+                0.0
+            } else {
+                7.0
+            };
+            for (i, kind) in captions.layout.left.iter().enumerate() {
+                buttons.push((rect.left() + pad + i as f32 * w, *kind));
+            }
+            let n = captions.layout.right.len() as f32;
+            for (i, kind) in captions.layout.right.iter().enumerate() {
+                buttons.push((rect.right() - pad - (n - i as f32) * w, *kind));
+            }
+            if !captions.layout.left.is_empty() {
+                left = pad + captions.layout.left.len() as f32 * w;
+            }
+            if !captions.layout.right.is_empty() {
+                right = pad + n * w;
+            }
         }
-        let n = captions.layout.right.len() as f32;
-        for (i, kind) in captions.layout.right.iter().enumerate() {
-            let x = rect.right() - pad - (n - i as f32) * w;
-            window_button(ui, cx, rect, x, captions.family, *kind);
+        Frame::Native => {}
+    }
+    let inner = Rect::from_min_max(rect.min + vec2(left, 0.0), rect.max - vec2(right, 0.0));
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    row.set_clip_rect(inner.intersect(ui.clip_rect()));
+    row.spacing_mut().item_spacing = vec2(6.0, 0.0);
+    add(&mut row);
+    if let Frame::Integrated(captions) = &cx.app.frame {
+        for (x, kind) in buttons {
+            window_button(ui, cx, rect, x, captions.family, kind);
         }
     }
 }
