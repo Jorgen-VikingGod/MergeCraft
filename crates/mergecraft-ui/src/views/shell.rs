@@ -19,11 +19,6 @@ use crate::i18n::tr;
 use crate::i18n::trf;
 use crate::logic::{plural, short_sha};
 
-/// The title bar, when the app draws it (see `frame.rs`).
-pub fn menu_bar(ui: &mut Ui, cx: &Cx) {
-    super::frame::title_bar(ui, cx);
-}
-
 /// The menu bar (craft-menu), as `craft.rs` laid it out: a desktop app's menus, with the
 /// shortcuts in their own column. A press on a title opens its menu, moving onto another title
 /// opens that one, and the arrow keys, Alt and F10 work as in other programs. A choice reaches the
@@ -355,12 +350,13 @@ fn tab_group(ui: &mut Ui, cx: &Cx) {
     }
 }
 
-/// The app's row: its name, the menus and the open repositories, as in the other Craft apps.
+/// The app's row: its name, the menus and the open repositories, as in the other Craft apps. When
+/// the app draws the window's title bar, this row is the title bar, between the window buttons.
 pub fn tab_bar(ui: &mut Ui, cx: &Cx) {
     use crate::app::Message;
     let look = cx.look();
     let c = &look.c;
-    bar(ui, 40.0, c.toolbar, 0.0, |ui| {
+    let row = |ui: &mut Ui| {
         ui.add_space(12.0);
         icon::icon(ui, "merge", 17.0, c.accent);
         ui.add_space(2.0);
@@ -381,7 +377,12 @@ pub fn tab_bar(ui: &mut Ui, cx: &Cx) {
                 cx.send(Message::OpenSettings);
             }
         });
-    });
+    };
+    if super::frame::draws_title_bar(cx.app) {
+        super::frame::title_bar(ui, cx, 40.0, c.toolbar, row);
+    } else {
+        bar(ui, 40.0, c.toolbar, 0.0, row);
+    }
     hline(ui, look);
 }
 

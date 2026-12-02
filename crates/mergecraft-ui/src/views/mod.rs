@@ -118,7 +118,6 @@ pub fn root(ui: &mut Ui, app: &App) -> Vec<Message> {
         .show_separator_line(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            shell::menu_bar(ui, &cx);
             shell::tab_bar(ui, &cx);
             shell::toolbar(ui, &cx);
             if let Some(tab) = app.current() {
