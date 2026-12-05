@@ -1,0 +1,42 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Sat, 05 Dec 2026 12:32:40 +0000
+Label: MergeCraft
+Origin: MergeCraft
+Suite: stable
+MD5Sum:
+ 13d382cd82a061b019de6c00ebbb4f83              144 Release
+ e9e4c1066540d60d17db4c590ae09242             5898 main/binary-amd64/Packages
+ 1c815e0711ff8912ca42187afc4b9750             2029 main/binary-amd64/Packages.gz
+SHA1:
+ f0112468867ef5df8be42acff50f932e9d6f4b26              144 Release
+ 29971decc6a773a5696097653ad3f1f7ac5e3e3b             5898 main/binary-amd64/Packages
+ d13153644bbcad501e7f12bc87d31cfe5743ebfc             2029 main/binary-amd64/Packages.gz
+SHA256:
+ e80d4dd9e554a047d71fcfda6f21f3b78aedc822c5e2639434ab29cc25e104f6              144 Release
+ 7c5ed1b4cac8a49188b040843b87b8d87fb7bc7170472db972df5c251068bb09             5898 main/binary-amd64/Packages
+ e01e69674e70b791dbb8a859115964a49bea61ea2d840a8610ed719798285783             2029 main/binary-amd64/Packages.gz
+SHA512:
+ 382d600717e57953d65c27765f89508f62721aed5bb75fc99443766b4b44622ca52176d8be97495ed8538db99651890d7e24560f57b0e36e27ce20f27f042fc7              144 Release
+ bb9b910314554e7c315ba4e48d25e0144101af38bd4d5c5fdb8d64942dd682d06733dd75dc9dcba361cc1a829383f8c2ec7f9ca30921c6caf401e132a59a2658             5898 main/binary-amd64/Packages
+ 3aadf27525bd2a844e0c364af1965036f1018840cedcaa0b6746be1fe917d7d8fd544000aa35e60a13872dacb02bfc1216fe944acf6b4062b44c840177ad2e4d             2029 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEa0Mp+lRXlRgEK6OQ5MbaGCZ+uMgFAmsUBGgACgkQ5MbaGCZ+
+uMjNYRAAnSlVOvuWPMB1xPoxn0+1Mv0QoZn9YWkv6HAI1v87XZgkBVl0WdCjZlod
+dheDnjU26f3JRsWBnwnnqQwk8Ikgqf3rpGYG+nbqCm45y/R6ktrdhsM4F+aNhyUR
+6SE7dABVnlva9Qr0whm6IF6bMO+XgZuYFiPG54VuTr2hwDjH1fNnIqP14l3WJJWz
+HcBrOIq29JQmDHbqrheLxie7XhBqPdD66UK8yDbTSMsSkNpdLB+XIpRQoPDL1rOa
+TKsQ+I30kfISlczX4vR2zS8VBF3yZGruekDiDqyrdTGkwWKWNSviOax9yCRkFP9F
+FxuBNF9OxAEIybgvReUfNFsFy2YoDjg00kjJLTxLYENfFKVdytdQdAuv1Aqxi23g
+xQSqY8dNQCOdjqsgiHT2LljDJbs37nNbzQKX6GOy62yjKynUEGcI42yjBhSDi8HS
+WMGYfKgNt5r/NhUgWOhp1GOc666UUrlRFbsQTatxpTH0R8H042mZ0bRSzaG/lXfQ
+lQRpA7EVPeqnmwKePNMtHTQ6J2RQFqWQUfeaGnTKXYSord0NHThCLa5fPkIy0r0N
+2Qq3sRqsXejPCpJXc03Lr8luKIddRRfCrqjCvCwwNWiWfnrCcKKoqq4Nh/Db+MG5
+ufLqH1KNqFU7bJ7tgoV3bZvuqnCRzYg0feqneXuFVKkeR/HLq1c=
+=K4Xf
+-----END PGP SIGNATURE-----

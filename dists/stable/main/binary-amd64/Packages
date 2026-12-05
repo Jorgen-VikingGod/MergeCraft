@@ -1,0 +1,153 @@
+Package: git-craft
+Architecture: amd64
+Version: 0.4.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 21089
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/gitcraft_0.4.0_amd64.deb
+Size: 9350220
+MD5sum: 1044bd5163f19f0662441a81e2859e24
+SHA1: 26bbf8339d04924efc937476c136824dbc1e4a79
+SHA256: 9241c45cf8631eb7f89f280c690ae73fbbcd1f0753e025f4fa0fc54150b644d4
+SHA512: cb1971993026d353a86853a43502af26c9a06e455e772bed4044fa6cf02d01aa987e1da8ff4cf610498edeb294fef8fcd9629fa982598a6e98c88de7509b7f51
+Homepage: https://github.com/Jorgen-VikingGod/GitCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: git-craft
+Architecture: amd64
+Version: 0.4.1
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 21089
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/gitcraft_0.4.1_amd64.deb
+Size: 9349218
+MD5sum: a05651c1662e10ae6d280552085b46d1
+SHA1: 7d383f7abd73f56221c165d859c8015161b59092
+SHA256: c24463abe9b9d0ebedb82abb2b3a4a7ade7b48e3c77ab82ed9c2ae9abacd4313
+SHA512: 1e975340c2f620b547b71f7c0cddca422579580f9d9f77c7305e0faf92fe2c6ccc983441b47fcd216f8075b573d410f694ef55f2470b5a370df85f66b9d20f46
+Homepage: https://github.com/Jorgen-VikingGod/GitCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: git-craft
+Architecture: amd64
+Version: 0.5.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 22419
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/gitcraft_0.5.0_amd64.deb
+Size: 9919020
+MD5sum: 42cf4366a4df44294e688e1c468d38ec
+SHA1: 618b947e9c466e80fafee78cbb85e4e0c05c403e
+SHA256: 6f84c42aff6cba02f70a597d7dee3e71ab841d71f31dcdd3a618f4978a50852c
+SHA512: 4b5b8e8651a169c250e7619a5b757672beef3a00145f56ef5ac1549f1701bc8a8d976f88934d8dde84cfed3dd846546e55e4addc33f2bdad838971b7200e1a90
+Homepage: https://github.com/Jorgen-VikingGod/GitCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: git-craft
+Architecture: amd64
+Version: 0.6.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 22743
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/gitcraft_0.6.0_amd64.deb
+Size: 10040330
+MD5sum: c530b7cd7037277fc57b0fdcfbd0381e
+SHA1: 59231bd3dffc5998c39975314d269b4a7841cb38
+SHA256: 1f598342ed1dee800055acbd1d5e8cd0a4395510b50a9d06f70d61b594d99e74
+SHA512: 74b6e5af8b7fcf167fedbe237830c2341d3aab294ff406ae7cf0d12c39e09913fb0d59927cc922bd7fcfca92ebeb40a51fa6564f6555ff1a3d1617c9bc168e82
+Homepage: https://github.com/Jorgen-VikingGod/GitCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: git-craft
+Architecture: amd64
+Version: 0.7.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 34778
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/gitcraft_0.7.0_amd64.deb
+Size: 15411470
+MD5sum: f4fd3632a921847fbe35a1abf7703da7
+SHA1: c266a4e78e0701511da68515958ab4490360ee7f
+SHA256: 225b9cd611beb3e3230dc73e7a7287320fc90e72bbd59dfe2d3c8672724242fb
+SHA512: 304e7821798cf4d1229169568c2aed300356abe9d5289458b7317b668ea9255beb54f7db7c9c6774d3381eaea20d7c12a1c89efbe069416639ddc69cb0a48c6d
+Homepage: https://github.com/Jorgen-VikingGod/GitCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: merge-craft
+Architecture: amd64
+Version: 0.8.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 34742
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/mergecraft_0.8.0_amd64.deb
+Size: 15466452
+MD5sum: ffa92b27114150e3847066773b471e85
+SHA1: 82b65ccd6bfda7247e14701f85b69902b80fcc0e
+SHA256: 70e14bcb4f7994f568082c811e09e61ada04e08b03ce0271d36f697e569ee897
+SHA512: 58e8dfce6f2f6d6ef4a75cecc1408119f1243a23dca94d33dc53b530eca55a271750e406e687c1078e125242bd09eb0d9ef987d76c43348ef38d7eaaf032921d
+Homepage: https://github.com/Jorgen-VikingGod/MergeCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: merge-craft
+Architecture: amd64
+Version: 0.8.1
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 34805
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/mergecraft_0.8.1_amd64.deb
+Size: 15495892
+MD5sum: 74c7f281af994f048e29d5cbd81b24be
+SHA1: f588d269728ff14faeeea8fae6c1d3858f95ff75
+SHA256: fa71c5bca1ad2ad24d5ab176ca666b724b6a188ce71416420d535843fa3a7653
+SHA512: 89efee427e210ce4a56eb75da9f3e7fe62f5b8efde1e4e439911a88f12c8a750b290155861e9401b0b8dce92cf7615132313a3822958e7753a6eb86716704e3b
+Homepage: https://github.com/Jorgen-VikingGod/MergeCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: merge-craft
+Architecture: amd64
+Version: 0.9.2
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 37596
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/mergecraft_0.9.2_amd64.deb
+Size: 16633914
+MD5sum: 92fb4a853d15e847969769df0b83457a
+SHA1: a5d9268e4301bb9e568137f2276a6844d34e6119
+SHA256: 7bb43a0f9da14c207c767d53402c0891451b1e2203208932e78f17a9daca1cd3
+SHA512: 79c11e537d9a2c66029ed73aa1e8abd357e768486e14f04491dd077185fcd7c80216ab0da5ce16db728403f0b3e2f025064290af6716166026656ff6f34148e4
+Homepage: https://github.com/Jorgen-VikingGod/MergeCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
+Package: merge-craft
+Architecture: amd64
+Version: 0.9.3
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 37959
+Depends: git, libxkbcommon0, libwayland-client0, libgl1
+Filename: pool/main/mergecraft_0.9.3_amd64.deb
+Size: 16794266
+MD5sum: c31d5d771c6b2efa78b20a07415081b5
+SHA1: 409bbd0ba7b5dd0ddb7e960780f5c8772667f437
+SHA256: 934b5b1cdacfac3427c7150acbc2aae238a04fe75a7840b2442d2ab84d113796
+SHA512: 4cd2fcb96b4ccc87f24e5c3b7706de955f3e2a47661430005c7e7abe190d620618bb0ceb44b7bcbfb0e409f8d9ec365cd7c6a4b48be164d2927a443a5dde844e
+Homepage: https://github.com/Jorgen-VikingGod/MergeCraft
+Description: Open-source, cross-platform Git GUI
+ (none)
+
