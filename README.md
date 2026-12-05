@@ -13,6 +13,7 @@ One native program written in Rust, driving the <code>git</code> you already hav
 <img src="https://img.shields.io/badge/git-2.35%2B-f05032?logo=git&amp;logoColor=white" alt="git 2.35 or newer">
 <img src="https://img.shields.io/badge/languages-en%20%7C%20de%20%7C%20fr%20%7C%20es-3d7a3d" alt="English, German, French, Spanish">
 <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-b5592f" alt="MIT or Apache-2.0 license"></a>
+<a href="https://buymeacoffee.com/jorgenvikinggod"><img src="https://img.shields.io/badge/buy%20me%20a%20beer-support-ffdd00?logo=buymeacoffee&amp;logoColor=black" alt="Buy me a beer or a coffee"></a>
 </p>
 
 <p align="center">
@@ -452,6 +453,14 @@ Bug reports, ideas and pull requests are welcome in the
   from other Git clients.
 
 [AGENTS.md](AGENTS.md) describes the code's conventions in detail.
+
+
+## Support
+
+MergeCraft is free and made in my spare time. If it saves you some time, you can
+[buy me a beer or a coffee](https://buymeacoffee.com/jorgenvikinggod). Thanks for your support! 🍺
+
+<a href="https://buymeacoffee.com/jorgenvikinggod"><img src="https://img.shields.io/badge/Buy%20me%20a%20beer-ffdd00?style=for-the-badge&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy me a beer or a coffee"></a>
 
 
 ## License
