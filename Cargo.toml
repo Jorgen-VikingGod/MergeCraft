@@ -28,14 +28,14 @@ strip = true
 # crate from the same revision (`[patch]` only applies at the workspace root). Keep these revisions
 # the same as the root `Cargo.toml` of craft-libs at the pinned commit.
 [patch.crates-io]
-ecolor = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-emath = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-epaint = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-egui = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-egui-winit = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-egui_glow = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-egui_extras = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
-eframe = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "430deab94d2b6c1826783bfbe4556eda9a36eb0b" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
