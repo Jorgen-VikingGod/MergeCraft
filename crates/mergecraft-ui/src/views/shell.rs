@@ -22,7 +22,8 @@ use crate::logic::{plural, short_sha};
 /// The menu bar (craft-menu), as `craft.rs` laid it out: a desktop app's menus, with the
 /// shortcuts in their own column. A press on a title opens its menu, moving onto another title
 /// opens that one, and the arrow keys, Alt and F10 work as in other programs. A choice reaches the
-/// app as a fired command. The bar gets the room its titles took last frame, so the tabs follow
+/// app as a fired command. The Help menu starts with a search field that finds any command of
+/// the bar. The bar gets the room its titles took last frame, so the tabs follow
 /// right after it.
 fn menus(ui: &mut Ui, cx: &Cx) {
     let id = Id::NULL.with("menu_bar_width");
@@ -38,6 +39,7 @@ fn menus(ui: &mut Ui, cx: &Cx) {
             Layout::left_to_right(Align::Center),
             |ui| {
                 craft_menu::MenuBarUi::new(&cx.app.bar)
+                    .help_search(true)
                     .keyboard(keyboard)
                     .show(ui)
             },

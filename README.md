@@ -184,6 +184,9 @@ Craft apps.
   editor, or a terminal in the repository, from the menus or with a key.
 - **Command palette** (F1 or Ctrl/⌘ + Shift + P): type part of a command's name to find and run any
   command of the menu bar.
+- **Search in the Help menu**: the *Help* menu starts with a search field. Type a few letters, and
+  matching commands from every menu show below it, each with the menu it is in; click one, or pick it
+  with the arrow keys and Enter.
 - **Light and dark** theme that follows the system, zoom, keyboard shortcuts, and a menu bar with the
   shortcut beside each command.
 - **Languages**: English, German, French and Spanish (*View › Language*, or the system's language).
