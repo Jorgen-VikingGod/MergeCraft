@@ -44,7 +44,7 @@ One native program written in Rust, driving the <code>git</code> you already hav
 </table>
 
 <p align="center">
-MergeCraft is one of the Craft apps: it is built on <a href="https://github.com/storytold/craft-libs">craft-libs</a>,
+MergeCraft is is built on <a href="https://github.com/storytold/craft-libs">craft-libs</a>,
 the shared libraries of the ArtCraft community, so its window, menus and keys work like those of the other
 Craft apps.
 </p>
