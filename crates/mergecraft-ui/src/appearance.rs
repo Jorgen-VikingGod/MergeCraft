@@ -17,8 +17,8 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    /// Starts watching, and waits a moment for the first answer so the first frame already has
-    /// the desktop's look.
+    /// Starts watching. The first answer comes while the window is being made; `settle` waits
+    /// for it.
     pub fn start() -> Self {
         let wake = Arc::new(OnceLock::<egui::Context>::new());
         let target = Arc::clone(&wake);
@@ -27,13 +27,19 @@ impl Desktop {
                 ctx.request_repaint();
             }
         });
-        if let Some(watcher) = &watcher {
-            watcher.wait_first(Duration::from_millis(250));
-        }
         Self {
             watcher,
             wake,
             told: AtomicU8::new(0),
+        }
+    }
+
+    /// Waits a moment for the portal's first answer, so the first frame already has the
+    /// desktop's look. Called once the window exists: asking takes tens of milliseconds, which
+    /// would otherwise come before the window opens.
+    pub fn settle(&self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.wait_first(Duration::from_millis(250));
         }
     }
 

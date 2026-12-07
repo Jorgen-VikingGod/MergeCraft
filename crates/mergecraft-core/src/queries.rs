@@ -566,17 +566,21 @@ pub async fn log_filtered(
             .collect()
     };
     let max_count = format!("--max-count={}", limit + 1);
-    let mut args = vec![
-        "log",
-        if options.date_order {
-            "--date-order"
-        } else {
-            "--topo-order"
-        },
-        "--decorate=full",
-        LOG_FORMAT,
-        &max_count,
-    ];
+    // Both orders the graph can use make git walk the whole history before the first commit,
+    // unless a commit-graph file says where each commit stands. Git's plain order needn't, and
+    // is the date order whenever no commit is dated before one of its parents, which is checked
+    // below; a repository where that doesn't hold is read in the order asked for from then on.
+    let ordered = if options.date_order {
+        "--date-order"
+    } else {
+        "--topo-order"
+    };
+    let plain = !needs_ordered(repo)
+        && (options.date_order || (options.quick_first && !commit_graph_or_shallow(repo).await?));
+    let mut args = vec!["log", "--decorate=full", LOG_FORMAT, &max_count];
+    if !plain {
+        args.insert(1, ordered);
+    }
     args.extend(decorations.iter().map(String::as_str));
     let author = format!("--author={}", filter.author.trim());
     let text = format!("{}{}", if filter.regex { "-G" } else { "-S" }, filter.text);
@@ -628,12 +632,19 @@ pub async fn log_filtered(
                 return Ok(LogPage {
                     commits: Vec::new(),
                     has_more: false,
+                    provisional: false,
                 });
             }
         }
         return Err(GitError::new(&args, result.code, &result.err, &result.out()).into());
     }
     let mut commits = parsers::parse_log(&result.out());
+    if plain && !plain_order_holds(&commits) {
+        mark_needs_ordered(repo);
+        args.insert(1, ordered);
+        commits = parsers::parse_log(&git(repo, &args).await?.out());
+    }
+    let provisional = plain && !needs_ordered(repo) && !options.date_order;
     let has_more = commits.len() > limit;
     commits.truncate(limit);
     if options.stashes && all_refs && reference.is_none() && filter.is_empty() {
@@ -643,7 +654,58 @@ pub async fn log_filtered(
     for commit in &mut commits {
         commit.graph = Some(layout.push(&commit.sha, &commit.parents));
     }
-    Ok(LogPage { commits, has_more })
+    Ok(LogPage {
+        commits,
+        has_more,
+        provisional,
+    })
+}
+
+/// Whether every commit comes before its parents, as the graph needs: git's plain order keeps
+/// to that unless a commit is dated before one of its parents.
+pub fn plain_order_holds(commits: &[Commit]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(commits.len());
+    for commit in commits {
+        if commit
+            .parents
+            .iter()
+            .any(|parent| seen.contains(parent.as_str()))
+        {
+            return false;
+        }
+        seen.insert(commit.sha.as_str());
+    }
+    true
+}
+
+/// Repositories whose history git's plain order got wrong once (see `plain_order_holds`).
+static NEEDS_ORDERED: LazyLock<StdMutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+
+fn needs_ordered(repo: &str) -> bool {
+    NEEDS_ORDERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(repo)
+}
+
+fn mark_needs_ordered(repo: &str) {
+    NEEDS_ORDERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(repo.to_owned());
+}
+
+/// A shallow clone never gets a commit-graph file, and is short enough not to need one: it is
+/// read in the order asked for (see `LogOptions::quick_first`).
+async fn commit_graph_or_shallow(repo: &str) -> Result<bool> {
+    Ok(has_commit_graph(repo).await? || common_dir(repo).await?.join("shallow").exists())
+}
+
+/// Whether git keeps a commit-graph file for the repository (see `ops::ensure_commit_graph`).
+pub async fn has_commit_graph(repo: &str) -> Result<bool> {
+    let info = common_dir(repo).await?.join("objects").join("info");
+    Ok(info.join("commit-graph").exists() || info.join("commit-graphs").exists())
 }
 
 /// Puts each stash right above the commit it was made on, newest first, with that commit

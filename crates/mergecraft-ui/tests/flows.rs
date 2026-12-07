@@ -354,15 +354,46 @@ fn loaded_history(seen: &[Message]) -> bool {
 }
 
 #[tokio::test]
+async fn a_first_history_read_in_plain_order_is_read_again_in_branch_order() {
+    let f = fixture();
+    let store = RepoStore::at(f.root.join("config/repos.json"));
+    let mut app = App::with_look(Look::preset(false), store);
+    let seen = drive(&mut app, Message::OpenPath(f.repo.clone())).await;
+    let first = seen
+        .iter()
+        .find_map(|message| match message {
+            Message::FirstRead(_, read) => read.log.as_ref().ok().map(|page| page.provisional),
+            _ => None,
+        })
+        .expect("a first read");
+    assert!(first, "without a commit-graph file it comes in plain order");
+    let ready = seen
+        .iter()
+        .position(|message| matches!(message, Message::CommitGraphReady(_)))
+        .expect("the commit-graph file is made");
+    assert!(
+        seen[ready..]
+            .iter()
+            .any(|message| matches!(message, Message::LogLoaded(..))),
+        "and the history read again once it is"
+    );
+    assert!(!app.current().unwrap().provisional);
+}
+
+#[tokio::test]
 async fn staging_reloads_the_status_but_not_the_history() {
     let f = fixture();
+    // With a commit-graph file the first history is read in its final order at once (see
+    // `a_first_history_read_in_plain_order_is_read_again_in_branch_order`).
+    git(&f.path, &["commit-graph", "write", "--reachable"]);
     f.write("new.txt", "x\n");
     let store = RepoStore::at(f.root.join("config/repos.json"));
     let mut app = App::with_look(Look::preset(false), store);
     let seen = drive(&mut app, Message::OpenPath(f.repo.clone())).await;
+    // The first history comes with the status and refs, read together (FirstRead).
     let loads = seen
         .iter()
-        .filter(|message| matches!(message, Message::LogLoaded(..)))
+        .filter(|message| matches!(message, Message::LogLoaded(..) | Message::FirstRead(..)))
         .count();
     assert_eq!(loads, 1, "opening reads the history once");
     let path = app.current().unwrap().path.clone();
@@ -2005,6 +2036,56 @@ async fn ctrl_a_selects_every_file_of_the_focused_list() {
         (tab.picked.0, tab.picked.1.as_slice()),
         (Area::Staged, ["c.txt".to_owned()].as_slice()),
         "only the staged list once it has the focus"
+    );
+}
+
+#[tokio::test]
+async fn a_history_read_before_the_refs_still_selects_head() {
+    // HEAD (main) is not the newest commit: a branch was committed to after it.
+    let f = empty_fixture();
+    f.commit("a.txt", "one\n", "on main");
+    f.git(&["switch", "-q", "-c", "newer"]);
+    f.commit("b.txt", "two\n", "newer branch");
+    f.git(&["switch", "-q", "main"]);
+    let mut app = opened(&f, false).await;
+    let head = sha_of(&app, "on main");
+    assert_eq!(
+        app.current().unwrap().selected.as_deref(),
+        Some(head.as_str())
+    );
+
+    // The first load as it may arrive: the history first, when the refs aren't known yet.
+    let path = app.current().unwrap().path.clone();
+    let (commits, refs, generation) = {
+        let tab = &mut app.tabs[0];
+        tab.selected = None;
+        let refs = std::mem::take(&mut tab.refs);
+        (tab.commits.clone(), refs, tab.log_generation)
+    };
+    drive(
+        &mut app,
+        Message::LogLoaded(
+            path.clone(),
+            generation,
+            Ok(mergecraft_core::model::LogPage {
+                commits,
+                has_more: false,
+                provisional: false,
+            }),
+        ),
+    )
+    .await;
+    let newest = sha_of(&app, "newer branch");
+    assert_eq!(
+        app.current().unwrap().selected.as_deref(),
+        Some(newest.as_str()),
+        "without the refs the newest commit is picked"
+    );
+    drive(&mut app, Message::RefsLoaded(path, Ok(refs))).await;
+    assert_eq!(
+        app.current().unwrap().selected.as_deref(),
+        Some(head.as_str()),
+        "and HEAD once the refs say which it is"
     );
 }
 

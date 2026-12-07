@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod app;
 mod appearance;
+mod bench;
 pub mod command;
 mod control;
 mod craft;
@@ -23,6 +24,7 @@ pub mod window;
 pub use app::{App, Message};
 
 pub fn run() -> eframe::Result {
+    bench::mark("main");
     let repo = std::env::args().nth(1);
     if instance::forward_to_running(repo.as_deref()) {
         return Ok(());
@@ -37,19 +39,30 @@ pub fn run() -> eframe::Result {
     let decision = window::decide(saved.appearance.system_title_bar);
     let frame = decision.frame.clone();
     let desktop = appearance::Desktop::start();
-    let options = eframe::NativeOptions {
+    // The repositories are read while the window is made.
+    let early = gui::Early::start(repo);
+    let mut options = eframe::NativeOptions {
         viewport: window::viewport(&frame, settings::old_window_size(&dir)),
         renderer: renderer(std::env::var("MERGECRAFT_RENDERER").ok().as_deref()),
         #[cfg(windows)]
         wgpu_options: direct3d(),
         ..eframe::NativeOptions::default()
     };
+    if bench::scrolling() {
+        // The scroll benchmark measures drawing, not waiting for the display.
+        options.glow_options.vsync = false;
+        #[cfg(windows)]
+        {
+            options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+        }
+    }
+    bench::mark("window");
     eframe::run_native(
         "MergeCraft",
         options,
         Box::new(move |cc| {
             craft::install(&cc.egui_ctx, decision);
-            Ok(Box::new(gui::Shell::new(cc, repo, frame, desktop)))
+            Ok(Box::new(gui::Shell::new(cc, early, frame, desktop)))
         }),
     )
 }

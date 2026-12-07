@@ -425,6 +425,24 @@ pub struct RepoTab {
     /// What the last history load started from (the refs' fingerprint and the query); a
     /// refresh that finds both the same leaves the history as it is.
     pub log_basis: Option<(u64, LogQuery)>,
+    /// The first history is on its way (see `first_pending`): a refresh done before it arrives
+    /// takes its basis from the refs it read, rather than reading the history again.
+    pub basis_pending: bool,
+    /// The commit picked when the history came before the refs said which one is HEAD: moved to
+    /// HEAD when they come, unless another one was picked meanwhile.
+    pub default_pick: Option<String>,
+    /// Opened with what it shows first being read in the same go (`Message::FirstRead`), so
+    /// opening it doesn't read status, refs and history once more.
+    pub first_pending: bool,
+    /// The history may be read in git's plain order while there's no commit-graph file
+    /// (`LogOptions::quick_first`): the "Keep a commit-graph file" setting, which makes one.
+    pub quick_first: bool,
+    /// The history shown was read so (`LogPage::provisional`), to be read again once the
+    /// commit-graph file is made.
+    pub provisional: bool,
+    /// The commit-graph file was made while a history read in plain order was on its way, which
+    /// is read again when it comes.
+    pub graph_ready: bool,
 }
 
 /// The rows of one ref list in the sidebar, shared between frames.
@@ -503,23 +521,39 @@ impl RepoTab {
             ref_trees: RefCell::default(),
             log_generation: 0,
             log_basis: None,
+            basis_pending: false,
+            default_pick: None,
+            first_pending: false,
+            quick_first: false,
+            provisional: false,
+            graph_ready: false,
         }
     }
 
     /// Reads the history again, as the tab now asks for it.
     fn reload_log(&mut self) -> Task<Message> {
-        // Unique across tabs: a load for a closed tab never lands in one opened again on the
-        // same repository.
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.log_generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.next_log_generation();
         let query = self.log_query();
         self.log_basis = Some((logic::history_fingerprint(&self.refs), query.clone()));
         load_log(self.path.clone(), query, self.log_generation)
     }
 
+    /// Starts a new history load: one that finishes after a newer one started is dropped.
+    fn next_log_generation(&mut self) {
+        // Unique across tabs: a load for a closed tab never lands in one opened again on the
+        // same repository.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.log_generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// After the refs were read again: the history too, unless nothing it depends on changed.
     fn reload_log_if_changed(&mut self) -> Task<Message> {
         let basis = (logic::history_fingerprint(&self.refs), self.log_query());
+        if std::mem::take(&mut self.basis_pending) {
+            // The history on its way was read alongside refs like these.
+            self.log_basis = Some(basis);
+            return Task::none();
+        }
         if self.log_basis.as_ref() == Some(&basis) {
             Task::none()
         } else {
@@ -602,6 +636,7 @@ impl RepoTab {
                 view: self.ref_view.clone(),
                 date_order: self.date_order,
                 stashes: self.show_stashes,
+                quick_first: self.quick_first,
             },
         }
     }
@@ -1105,6 +1140,9 @@ pub struct App {
     /// The diff and the merge tools git can start, as found when MergeCraft started or the
     /// settings were opened.
     pub found_tools: FoundTools,
+    /// The diff and merge tools are looked for once the first history is shown: asking git takes
+    /// a few hundred milliseconds of processes that would slow the start down.
+    tools_waiting: bool,
     /// Things only the shell can do, such as the clipboard; it drains them after each update.
     pub effects: Vec<Effect>,
     /// The merge or rebase target whose dialog waits for a conflict check.
@@ -1139,7 +1177,13 @@ pub enum Message {
     Created(Option<String>, Option<String>),
     Located(Answer<String>),
     /// A saved tab located at start-up (see `App::boot`).
-    Restored(Answer<String>),
+    /// A saved tab located at start-up; `bool`: it is the one to bring to the front.
+    Restored(Answer<String>, bool),
+    /// All the saved tabs have been located.
+    RestoreDone,
+    /// What a tab shows first, read right after its repository was located (see
+    /// [`open_stream`]).
+    FirstRead(String, Box<FirstRead>),
     Forget(String),
     Activate(usize),
     Close(usize),
@@ -1157,7 +1201,9 @@ pub enum Message {
     Undo,
     Redo,
     /// (repository, which load of its history this is, the commits and whether there are more).
-    LogLoaded(String, u64, Answer<(Vec<Commit>, bool)>),
+    LogLoaded(String, u64, Answer<LogPage>),
+    /// The repository has a commit-graph file now (see `RepoTab::provisional`).
+    CommitGraphReady(String),
     /// A background refresh of the repository has delivered everything it read.
     /// A refresh finished: (repository, its id, how much it read).
     RefreshDone(String, u64, Scope),
@@ -1425,6 +1471,18 @@ pub enum Message {
     Window(WindowAction),
 }
 
+impl Message {
+    /// Whether handling it may change the menus. Scrolling only moves what is shown: while the
+    /// history scrolls it is sent every frame, and making the menus again each time would cost
+    /// more than drawing the frame.
+    pub fn may_change_menus(&self) -> bool {
+        !matches!(
+            self,
+            Message::Scrolled(..) | Message::DiffScrolled(..) | Message::GraphScroll(_)
+        )
+    }
+}
+
 impl App {
     /// `system_dark`: the desktop is set to dark.
     pub fn boot(repo: Option<String>, system_dark: bool) -> (Self, Task<Message>) {
@@ -1459,7 +1517,7 @@ impl App {
         let session = &app.settings.session;
         // A repository named on the command line opens last and stays in front.
         let front = repo.is_none().then_some(session.active_tab);
-        let tools = find_tools(app.config_dir.to_string_lossy().into_owned());
+        app.tools_waiting = true;
         app.restoring = session
             .tabs
             .iter()
@@ -1467,9 +1525,9 @@ impl App {
             .map(|(index, path)| (path.clone(), Some(index) == front))
             .chain(repo.map(|path| (path, false)))
             .collect();
-        let task = app.restore_next();
+        let task = app.restore_all();
         let link = link.map_or_else(Task::none, |link| Task::done(Message::Instance(link)));
-        (app, Task::batch([check, task, tools, link]))
+        (app, Task::batch([check, task, link]))
     }
 
     /// Start-up is still opening the saved tabs: the saved session is left as it is until then.
@@ -1477,17 +1535,49 @@ impl App {
         !self.restoring.is_empty() || self.restore_waiting.is_some()
     }
 
+    /// Opens the saved tabs in one go (see [`open_stream`]): each `Restored` in turn, then
+    /// `RestoreDone`, with each tab's first read arriving as it is ready.
+    fn restore_all(&mut self) -> Task<Message> {
+        let list: Vec<(String, bool)> = self.restoring.drain(..).collect();
+        if list.is_empty() {
+            return self.restore_next();
+        }
+        // Until `RestoreDone`, the session is left as saved.
+        self.restore_waiting = Some(false);
+        let paths = list.iter().map(|(path, _)| path.clone()).collect();
+        let fronts: Vec<bool> = list.into_iter().map(|(_, front)| front).collect();
+        let located = open_stream(
+            paths,
+            self.tab_defaults(),
+            Box::new(move |index, result| Message::Restored(result, fronts[index])),
+        );
+        Task::stream(futures::StreamExt::chain(
+            located.into_stream().expect("a stream"),
+            futures::stream::once(async { Message::RestoreDone }),
+        ))
+    }
+
+    /// What a new tab starts from, also when read before it exists.
+    fn tab_defaults(&self) -> TabDefaults {
+        TabDefaults {
+            log_limit: self.settings.history.log_limit,
+            date_order: self.settings.history.date_order,
+            show_stashes: self.settings.history.show_stashes,
+            quick_first: self.settings.history.commit_graph,
+            views: self.settings.graph.views.clone(),
+        }
+    }
+
     /// Opens the next saved tab, or, when all are open, brings the saved front tab forward and
     /// saves the session as it now is.
     fn restore_next(&mut self) -> Task<Message> {
-        if let Some((path, front)) = self.restoring.pop_front() {
-            self.restore_waiting = Some(front);
-            return Task::perform(
-                async move { answer(repos::locate(&path).await) },
-                Message::Restored,
-            );
-        }
         let was_restoring = self.restore_waiting.take().is_some();
+        // No history on its way to wait for.
+        let tools = if self.tabs.is_empty() {
+            self.find_tools_once()
+        } else {
+            Task::none()
+        };
         if let Some(front) = self.restore_front.take()
             && let Some(index) = self.tabs.iter().position(|tab| tab.path == front)
         {
@@ -1496,7 +1586,16 @@ impl App {
         if was_restoring {
             self.save_settings();
         }
-        Task::none()
+        tools
+    }
+
+    /// The tools looked for after start-up (see `tools_waiting`), the first time it is asked.
+    fn find_tools_once(&mut self) -> Task<Message> {
+        if std::mem::take(&mut self.tools_waiting) {
+            find_tools(self.config_dir.to_string_lossy().into_owned())
+        } else {
+            Task::none()
+        }
     }
 
     /// An app with a fixed look and a store of the caller's, without saved tabs.
@@ -1535,6 +1634,7 @@ impl App {
             restore_waiting: None,
             restore_front: None,
             found_tools: FoundTools::default(),
+            tools_waiting: false,
             effects: Vec::new(),
             conflict_preview: None,
             git_config: GitConfigState::default(),
@@ -1671,9 +1771,10 @@ impl App {
                     }
                 }
             }
-            Message::OpenPath(path) | Message::Instance(path) => Task::perform(
-                async move { answer(repos::locate(&path).await) },
-                Message::Located,
+            Message::OpenPath(path) | Message::Instance(path) => open_stream(
+                vec![path],
+                self.tab_defaults(),
+                Box::new(|_, result| Message::Located(result)),
             ),
             Message::Located(Ok(path)) => self.opened(path),
             Message::Created(path, error) => {
@@ -1689,22 +1790,20 @@ impl App {
                 self.toast(ToastKind::Error, error, None);
                 Task::none()
             }
-            Message::Restored(result) => {
-                let front = self.restore_waiting == Some(true);
-                let opened = match result {
-                    Ok(path) => {
-                        if front {
-                            self.restore_front = Some(path.clone());
-                        }
-                        self.opened(path)
+            Message::Restored(result, front) => match result {
+                Ok(path) => {
+                    if front {
+                        self.restore_front = Some(path.clone());
                     }
-                    Err(error) => {
-                        self.toast(ToastKind::Error, error, None);
-                        Task::none()
-                    }
-                };
-                Task::batch([opened, self.restore_next()])
-            }
+                    self.opened(path)
+                }
+                Err(error) => {
+                    self.toast(ToastKind::Error, error, None);
+                    Task::none()
+                }
+            },
+            Message::RestoreDone => self.restore_next(),
+            Message::FirstRead(path, read) => self.first_read(&path, *read),
             Message::Forget(path) => {
                 if let Err(error) = self.store.remove(&path) {
                     self.toast(ToastKind::Error, error.to_string(), None);
@@ -1846,26 +1945,7 @@ impl App {
                     _ => Task::none(),
                 }
             }
-            Message::RefsLoaded(path, result) => {
-                match result {
-                    Ok(refs) => {
-                        if let Some(tab) = self.tab_mut(&path) {
-                            if let Some(stash) = &tab.stash {
-                                let name = stash.name.clone();
-                                if !refs.stashes.iter().any(|entry| entry.name == name) {
-                                    tab.stash = None;
-                                    if tab.view == View::Stash {
-                                        tab.view = View::History;
-                                    }
-                                }
-                            }
-                            tab.refs = refs;
-                        }
-                    }
-                    Err(error) => self.toast(ToastKind::Error, error, None),
-                }
-                Task::none()
-            }
+            Message::RefsLoaded(path, result) => self.refs_loaded(&path, result),
             Message::LogLoaded(path, generation, result) => {
                 if self
                     .tab_mut(&path)
@@ -1875,6 +1955,18 @@ impl App {
                     return Task::none();
                 }
                 self.log_loaded(&path, result)
+            }
+            Message::CommitGraphReady(path) => {
+                let Some(tab) = self.tab_mut(&path) else {
+                    return Task::none();
+                };
+                if tab.provisional && !tab.loading {
+                    // In the order asked for now that it needs no walk of the whole history.
+                    return tab.reload_log();
+                }
+                // The page on its way is read again when it comes, once.
+                tab.graph_ready = true;
+                Task::none()
             }
             Message::LoadMore => {
                 let step = self.settings.history.log_limit;
@@ -3638,6 +3730,8 @@ impl App {
         }
     }
 
+    /// A repository was located by [`open_stream`], which is reading what its tab shows first
+    /// already: that arrives as `Message::FirstRead`.
     fn opened(&mut self, path: String) -> Task<Message> {
         if let Err(error) = self.store.add(&path) {
             self.toast(
@@ -3655,18 +3749,13 @@ impl App {
             self.save_settings();
             return Task::none();
         }
-        let limit = self.settings.history.log_limit;
-        let mut tab = RepoTab::new(path.clone(), limit);
+        let mut tab = self.tab_defaults().tab(&path);
         tab.viewport = self.history_list_height();
-        tab.ref_view = self
-            .settings
-            .graph
-            .views
-            .get(&path)
-            .cloned()
-            .unwrap_or_default();
-        tab.date_order = self.settings.history.date_order;
-        tab.show_stashes = self.settings.history.show_stashes;
+        tab.first_pending = true;
+        // A refresh asked for before the first read arrives takes its basis from its refs, as
+        // the history is on its way.
+        tab.basis_pending = true;
+        tab.loading = true;
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.save_settings();
@@ -3680,9 +3769,10 @@ impl App {
                 |(repo, result)| Message::TemplateLoaded(repo, result),
             )
         };
-        // The history loads once this first refresh has read the refs (RefreshDone), so what it
-        // was read from is known and a later refresh can tell whether it is still current.
-        let mut tasks = vec![self.refresh(&path, Scope::Full), template];
+        // The history loads alongside the refs of this first refresh, and takes its basis from
+        // them when the refresh is done (RefreshDone), so a later refresh can tell whether it is
+        // still current.
+        let mut tasks = vec![load_extras(path.clone()), template];
         if self.settings.history.fetch_on_open {
             tasks.push(Task::done(Message::Run(Command::Fetch {
                 remote: None,
@@ -3693,8 +3783,10 @@ impl App {
             let repo = self.tabs[self.active].path.clone();
             // Best effort, and it only makes history faster: a failure changes nothing.
             tasks.push(Task::future(async move {
-                let _ = ops::ensure_commit_graph(&repo).await;
-                Message::Tick
+                match ops::ensure_commit_graph(&repo).await {
+                    Ok(true) => Message::CommitGraphReady(repo),
+                    _ => Message::Tick,
+                }
             }));
         }
         Task::batch(tasks)
@@ -3758,6 +3850,76 @@ impl App {
         self.tab_mut(path)
             .and_then(|tab| tab.refreshes.request(scope))
             .map_or_else(Task::none, |ticket| refresh_task(path.to_owned(), ticket))
+    }
+
+    fn refs_loaded(&mut self, path: &str, result: Answer<Refs>) -> Task<Message> {
+        match result {
+            Ok(refs) => {
+                if let Some(tab) = self.tab_mut(path) {
+                    if let Some(stash) = &tab.stash {
+                        let name = stash.name.clone();
+                        if !refs.stashes.iter().any(|entry| entry.name == name) {
+                            tab.stash = None;
+                            if tab.view == View::Stash {
+                                tab.view = View::History;
+                            }
+                        }
+                    }
+                    tab.refs = refs;
+                    if let Some(pick) = tab.default_pick.take()
+                        && tab.selected.as_ref() == Some(&pick)
+                        && let Some(head) = tab.refs.head.clone()
+                        && head != pick
+                        && tab.commits.iter().any(|commit| commit.sha == head)
+                    {
+                        tab.selected = Some(head);
+                        tab.detail = None;
+                        tab.detail_error = None;
+                        if let Some(running) = tab.detail_running.take() {
+                            running.abort();
+                        }
+                        if self.current().is_some_and(|tab| tab.path == path) {
+                            return self.load_selected(path);
+                        }
+                    }
+                }
+            }
+            Err(error) => self.toast(ToastKind::Error, error, None),
+        }
+        Task::none()
+    }
+
+    /// A tab's first read (see [`open_stream`]) arrived: it is shown as a refresh and a
+    /// history load would have shown it.
+    fn first_read(&mut self, path: &str, read: FirstRead) -> Task<Message> {
+        let Some(tab) = self.tab_mut(path).filter(|tab| tab.first_pending) else {
+            return Task::none();
+        };
+        tab.first_pending = false;
+        let FirstRead {
+            query,
+            status,
+            refs,
+            log,
+        } = read;
+        let status = self.status_loaded(path, status);
+        let refs_ok = refs.is_ok();
+        let refs = self.refs_loaded(path, refs);
+        let Some(tab) = self.tab_mut(path) else {
+            return Task::batch([status, refs]);
+        };
+        if tab.log_query() != query || !refs_ok {
+            // Asked for differently meanwhile, or no refs to say what it was read from.
+            tab.basis_pending = false;
+            tab.loading = true;
+            let log = tab.reload_log();
+            return Task::batch([status, refs, log]);
+        }
+        tab.next_log_generation();
+        tab.basis_pending = false;
+        tab.log_basis = Some((logic::history_fingerprint(&tab.refs), query));
+        let log = self.log_loaded(path, log);
+        Task::batch([status, refs, log])
     }
 
     fn status_loaded(&mut self, path: &str, result: Answer<Status>) -> Task<Message> {
@@ -3829,17 +3991,22 @@ impl App {
         Task::none()
     }
 
-    fn log_loaded(&mut self, path: &str, result: Answer<(Vec<Commit>, bool)>) -> Task<Message> {
-        let (commits, has_more) = match result {
+    fn log_loaded(&mut self, path: &str, result: Answer<LogPage>) -> Task<Message> {
+        let LogPage {
+            commits,
+            has_more,
+            provisional,
+        } = match result {
             Ok(page) => page,
             Err(error) => {
                 if let Some(tab) = self.tab_mut(path) {
                     tab.loading = false;
                     // Tried again by the next refresh.
                     tab.log_basis = None;
+                    tab.basis_pending = false;
                 }
                 self.toast(ToastKind::Error, error, None);
-                return Task::none();
+                return self.find_tools_once();
             }
         };
         let is_current = self.current().is_some_and(|tab| tab.path == path);
@@ -3854,11 +4021,19 @@ impl App {
         tab.commits = commits;
         tab.has_more = has_more;
         tab.loading = false;
+        tab.provisional = provisional;
+        // The commit-graph file was made while this page was being read in plain order.
+        let regraph = if provisional && std::mem::take(&mut tab.graph_ready) {
+            tab.reload_log()
+        } else {
+            Task::none()
+        };
         let stats = if self.settings.columns.changes {
             self.load_stats_for(path)
         } else {
             Task::none()
         };
+        let stats = Task::batch([regraph, stats]);
         let Some(tab) = self.tab_mut(path) else {
             return stats;
         };
@@ -3874,6 +4049,9 @@ impl App {
                 .find(|commit| Some(&commit.sha) == head.as_ref())
                 .or(tab.commits.first())
                 .map(|commit| commit.sha.clone());
+            if head.is_none() {
+                tab.default_pick = first.clone();
+            }
             // A tab behind another picks its commit too, and reads it once it is shown.
             tab.selected = first;
             tab.selected_ref = None;
@@ -5995,6 +6173,19 @@ fn load_undo(path: String) -> Task<Message> {
 }
 
 fn load_status(path: String) -> Task<Message> {
+    let extras = load_extras(path.clone());
+    let status = Task::perform(
+        async move {
+            let result = answer(queries::status(&path).await);
+            (path, result)
+        },
+        |(path, result)| Message::StatusLoaded(path, result),
+    );
+    Task::batch([status, extras])
+}
+
+/// What a refresh reads besides the status and the refs: the undo labels and a bisect.
+fn load_extras(path: String) -> Task<Message> {
     let undo = load_undo(path.clone());
     let bisect = {
         let path = path.clone();
@@ -6006,14 +6197,84 @@ fn load_status(path: String) -> Task<Message> {
             |(path, result)| Message::BisectLoaded(path, result),
         )
     };
-    let status = Task::perform(
-        async move {
-            let result = answer(queries::status(&path).await);
-            (path, result)
-        },
-        |(path, result)| Message::StatusLoaded(path, result),
-    );
-    Task::batch([status, undo, bisect])
+    Task::batch([undo, bisect])
+}
+
+/// What a new tab starts from: the history settings and each repository's saved ref view.
+#[derive(Debug, Clone)]
+pub struct TabDefaults {
+    log_limit: usize,
+    date_order: bool,
+    show_stashes: bool,
+    quick_first: bool,
+    views: std::collections::BTreeMap<String, mergecraft_core::model::RefView>,
+}
+
+impl TabDefaults {
+    fn tab(&self, path: &str) -> RepoTab {
+        let mut tab = RepoTab::new(path.to_owned(), self.log_limit);
+        tab.ref_view = self.views.get(path).cloned().unwrap_or_default();
+        tab.date_order = self.date_order;
+        tab.show_stashes = self.show_stashes;
+        tab.quick_first = self.quick_first;
+        tab
+    }
+}
+
+/// What a tab shows first, read in one go: the query the history was read with comes along, so
+/// a tab asked for differently meanwhile reads it again.
+#[derive(Debug, Clone)]
+pub struct FirstRead {
+    pub query: LogQuery,
+    pub status: Answer<Status>,
+    pub refs: Answer<Refs>,
+    pub log: Answer<LogPage>,
+}
+
+/// Opens repositories without waiting for the window between steps: each path is located in
+/// turn and `found` tells about it at once, so tabs open in order; straight after, its status,
+/// refs and first page of history are read side by side and arrive together as one
+/// `Message::FirstRead`, while the next path is located.
+fn open_stream(
+    paths: Vec<String>,
+    defaults: TabDefaults,
+    found: Box<dyn Fn(usize, Answer<String>) -> Message + Send>,
+) -> Task<Message> {
+    let (sender, receiver) = futures::channel::mpsc::unbounded();
+    let locate = async move {
+        for (index, path) in paths.into_iter().enumerate() {
+            let located = answer(repos::locate(&path).await);
+            let _ = sender.unbounded_send(found(index, located.clone()));
+            let Ok(path) = located else { continue };
+            let query = defaults.tab(&path).log_query();
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                let LogQuery {
+                    limit,
+                    all,
+                    filter,
+                    options,
+                } = query.clone();
+                let (status, refs, log) = tokio::join!(
+                    queries::status(&path),
+                    queries::refs(&path),
+                    queries::log_filtered(&path, limit, all, None, &filter, &options),
+                );
+                let read = FirstRead {
+                    query,
+                    status: answer(status),
+                    refs: answer(refs),
+                    log: answer(log),
+                };
+                let _ = sender.unbounded_send(Message::FirstRead(path, Box::new(read)));
+            });
+        }
+    };
+    // The locating runs as the stream is polled; the stream ends once every read has sent.
+    let driver = futures::StreamExt::filter_map(futures::stream::once(locate), |()| async {
+        None::<Message>
+    });
+    Task::stream(futures::stream::select(driver, receiver))
 }
 
 fn load_refs(path: String) -> Task<Message> {
@@ -6045,8 +6306,7 @@ fn load_log(path: String, query: LogQuery, generation: u64) -> Task<Message> {
                 options,
             } = query;
             let result =
-                answer(queries::log_filtered(&path, limit, all, None, &filter, &options).await)
-                    .map(|page| (page.commits, page.has_more));
+                answer(queries::log_filtered(&path, limit, all, None, &filter, &options).await);
             (path, result)
         },
         move |(path, result)| Message::LogLoaded(path, generation, result),

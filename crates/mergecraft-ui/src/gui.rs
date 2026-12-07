@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use egui::{Event, ViewportCommand};
@@ -17,11 +18,73 @@ use crate::appearance::Desktop;
 use crate::task::Task;
 use crate::{instance, views, window};
 
+/// The window, once there is one, for work started before it to wake it.
+type Wake = Arc<OnceLock<egui::Context>>;
+
+/// What starts before the window: the async runtime, and the app with its first tasks, so the
+/// repositories are read while the window and its graphics are being made.
+pub struct Early {
+    runtime: Runtime,
+    inbox: Receiver<Message>,
+    outbox: Sender<Message>,
+    app: App,
+    wake: Wake,
+}
+
+impl Early {
+    pub fn start(repo: Option<String>) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("the async runtime starts");
+        // Loading the syntaxes takes a moment: done now, not when the first diff wants colours.
+        runtime.spawn_blocking(crate::highlight::warm_up);
+        let (outbox, inbox) = channel();
+        // Whether the desktop is dark isn't known yet: the window says before its first frame.
+        let (app, task) = App::boot(repo, false);
+        let wake = Wake::default();
+        spawn_task(&runtime, &outbox, &wake, task);
+        Self {
+            runtime,
+            inbox,
+            outbox,
+            app,
+            wake,
+        }
+    }
+}
+
+/// Runs a task; its messages go to the inbox, and wake the window once there is one.
+fn spawn_task(runtime: &Runtime, outbox: &Sender<Message>, wake: &Wake, task: Task<Message>) {
+    let Some(mut stream) = task.into_stream() else {
+        return;
+    };
+    let (outbox, wake) = (outbox.clone(), Arc::clone(wake));
+    runtime.spawn(async move {
+        while let Some(message) = stream.next().await {
+            // git prints progress many times a second; a line shown 30 times a second is enough.
+            let progress = matches!(message, Message::Progress(..));
+            if outbox.send(message).is_err() {
+                break;
+            }
+            // Before the window, the messages wait for its first frame.
+            let Some(ctx) = wake.get() else { continue };
+            if progress {
+                ctx.request_repaint_after(Duration::from_millis(33));
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+
 pub struct Shell {
     app: App,
     runtime: Runtime,
     inbox: Receiver<Message>,
     outbox: Sender<Message>,
+    wake: Wake,
     ctx: egui::Context,
     watchers: HashMap<String, JoinHandle<()>>,
     /// File dialogs that never block the window (craft-dialogs).
@@ -37,6 +100,13 @@ pub struct Shell {
     runtime_input: crate::craft::Runtime,
     /// The control server, when `MERGECRAFT_CONTROL_PORT` asks for one (craft-automation).
     control: Option<crate::control::Control>,
+    /// The benchmark probe, when `MERGECRAFT_BENCH` asks for it.
+    bench: Option<crate::bench::Bench>,
+    /// Frames drawn so far.
+    frames: u64,
+    /// Messages handled so far that may change the menus (`Message::may_change_menus`): the
+    /// app's state changes only with a message.
+    handled: u64,
 }
 
 struct Shot {
@@ -84,33 +154,36 @@ struct Shown {
 impl Shell {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        repo: Option<String>,
+        early: Early,
         frame: craft_window::policy::Frame,
         desktop: Desktop,
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         // The app owns zoom (Ctrl +, Ctrl -), through its settings; the craft-ui runtime applies
         // it as the interface scale.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .enable_all()
-            .build()
-            .expect("the async runtime starts");
-        // Loading the syntaxes takes a moment: done now, not when the first diff wants colours.
-        runtime.spawn_blocking(crate::highlight::warm_up);
-        let (outbox, inbox) = channel();
+        let Early {
+            runtime,
+            inbox,
+            outbox,
+            mut app,
+            wake,
+        } = early;
+        let _ = wake.set(cc.egui_ctx.clone());
+        crate::bench::mark("shell");
+        desktop.settle();
+        crate::bench::mark("desktop");
         let system_dark = desktop.dark(&cc.egui_ctx);
-        let (mut app, task) = App::boot(repo, system_dark);
         app.frame = frame;
         let ctx = cc.egui_ctx.clone();
         let dialogs = craft_dialogs::Dialogs::new(craft_dialogs::Wake::new(move || {
             ctx.request_repaint();
         }));
-        let shell = Self {
+        let mut shell = Self {
             app,
             runtime,
             inbox,
             outbox,
+            wake,
             ctx: cc.egui_ctx.clone(),
             watchers: HashMap::new(),
             dialogs,
@@ -122,6 +195,9 @@ impl Shell {
             next_fetch_check: std::time::Instant::now(),
             runtime_input: crate::craft::Runtime::default(),
             control: crate::control::Control::start(&cc.egui_ctx),
+            bench: crate::bench::Bench::from_env(),
+            frames: 0,
+            handled: 0,
             shot: std::env::var_os("MERGECRAFT_SHOT").map(|file| Shot {
                 file: file.into(),
                 frames: 0,
@@ -129,7 +205,9 @@ impl Shell {
                 rebase_plan: shot_rebase_plan(),
             }),
         };
-        shell.dispatch(task);
+        if system_dark != shell.app.system_dark {
+            shell.handle(Message::SystemTheme(system_dark));
+        }
         shell.listen_for_launches();
         shell
     }
@@ -146,29 +224,15 @@ impl Shell {
 
     /// Starts a task; its messages arrive in the inbox, and wake the window up.
     fn dispatch(&self, task: Task<Message>) {
-        let Some(mut stream) = task.into_stream() else {
-            return;
-        };
-        let (outbox, ctx) = (self.outbox.clone(), self.ctx.clone());
-        self.runtime.spawn(async move {
-            while let Some(message) = stream.next().await {
-                // git prints progress many times a second; a line shown 30 times a second is enough.
-                let progress = matches!(message, Message::Progress(..));
-                if outbox.send(message).is_err() {
-                    break;
-                }
-                if progress {
-                    ctx.request_repaint_after(Duration::from_millis(33));
-                } else {
-                    ctx.request_repaint();
-                }
-            }
-        });
+        spawn_task(&self.runtime, &self.outbox, &self.wake, task);
     }
 
     fn handle(&mut self, message: Message) {
         if matches!(message, Message::Instance(_)) {
             self.ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        if message.may_change_menus() {
+            self.handled += 1;
         }
         let task = self.app.update(message);
         for effect in std::mem::take(&mut self.app.effects) {
@@ -470,10 +534,13 @@ impl eframe::App for Shell {
         let mut chosen = Vec::new();
         craft_ui::shell::embed::before_input(ctx, |output| {
             chosen = crate::craft::Runtime::fired(&self.app, &output);
-            self.runtime_input.frame_input(&mut self.app)
+            self.runtime_input.frame_input(&mut self.app, self.handled)
         });
         for message in chosen {
             self.handle(message);
+        }
+        if let Some(bench) = &mut self.bench {
+            bench.input(ctx, raw_input);
         }
         if self.shot.is_some() {
             raw_input.events.retain(|event| {
@@ -489,6 +556,11 @@ impl eframe::App for Shell {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let built = std::time::Instant::now();
+        if self.frames == 0 {
+            crate::bench::mark("first-frame");
+        }
+        self.frames += 1;
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         let ctx = ui.ctx().clone();
         while let Ok(message) = self.inbox.try_recv() {
@@ -534,6 +606,12 @@ impl eframe::App for Shell {
         }
         if let Some(control) = &mut self.control {
             control.after_ui(&ctx);
+        }
+        if let Some(bench) = &mut self.bench {
+            let history = self.app.current().is_some_and(|tab| {
+                tab.view == crate::app::View::History && !tab.commits.is_empty()
+            });
+            bench.frame(&ctx, history, built, frame.info().cpu_usage);
         }
         // Last, so a dialog asked for anywhere this frame shows now, over this window.
         self.dialogs.show_pending(Some(&*frame));

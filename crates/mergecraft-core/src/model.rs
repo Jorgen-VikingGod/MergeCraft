@@ -36,6 +36,11 @@ pub struct Commit {
 pub struct LogPage {
     pub commits: Vec<Commit>,
     pub has_more: bool,
+    /// Read in git's plain order in place of keeping each branch's commits together, as the
+    /// repository has no commit-graph file yet (see `LogOptions::quick_first`): worth reading
+    /// again once it has one.
+    #[serde(default)]
+    pub provisional: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -586,6 +591,10 @@ pub struct LogOptions {
     pub date_order: bool,
     /// Stashes as rows right above the commit each was made on.
     pub stashes: bool,
+    /// While the repository has no commit-graph file, read in git's plain order rather than
+    /// keeping each branch's commits together, which first walks the whole history: a page read
+    /// so is marked `LogPage::provisional`.
+    pub quick_first: bool,
 }
 
 /// A bisect in progress, read from `BISECT_LOG`.

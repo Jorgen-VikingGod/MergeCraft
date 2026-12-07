@@ -2389,19 +2389,17 @@ pub async fn prune_remote(repo: &str, name: &str, progress: Option<&Progress>) -
 
 /// Makes sure the repository has a commit-graph file, which speeds up walking history
 /// many times over. It's only a cache: git keeps it correct and works without it.
+/// True when it made one.
 pub async fn ensure_commit_graph(repo: &str) -> Result<bool> {
-    let info = queries::common_dir(repo)
-        .await?
-        .join("objects")
-        .join("info");
-    if info.join("commit-graph").exists() || info.join("commit-graphs").exists() {
+    if queries::has_commit_graph(repo).await? {
         return Ok(false);
     }
     if !queries::has_head(repo).await? {
         return Ok(false);
     }
     git(repo, &["commit-graph", "write", "--reachable"]).await?;
-    Ok(true)
+    // Git writes none for a shallow clone, and says nothing about it.
+    queries::has_commit_graph(repo).await
 }
 
 /// Adds the commits a fetch brought to the commit-graph, which keeps reading the history in
