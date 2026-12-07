@@ -89,6 +89,9 @@ Craft apps.
 <summary><b>Local changes and committing</b></summary>
 
 - **Stage, unstage and discard** files, **hunks or single lines**; select several files with Ctrl/Shift.
+- **File lists as a folder tree**: a list/tree switch beside the files of a commit, a comparison, a stash
+  and Local Changes (or *View › Show files as tree*) groups them into folders that open and close; in
+  Local Changes a folder stages or unstages all of its files.
 - **Commit and amend**, with commit templates. Options: sign-off, skip hooks, co-authors
   (`Co-authored-by`) and push after committing; amending a commit that is already pushed asks first.
 - **Stashes**: create (including untracked files, only the staged changes, only the untracked files, or
