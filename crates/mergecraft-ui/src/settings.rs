@@ -314,6 +314,8 @@ pub struct Layout {
     pub changes_width: f32,
     /// Sidebar sections the user folded away.
     pub collapsed: Vec<String>,
+    /// File lists show folders, rather than each file's whole path.
+    pub file_tree: bool,
 }
 
 impl Default for Layout {
@@ -324,6 +326,7 @@ impl Default for Layout {
             details_width: 360.0,
             changes_width: 380.0,
             collapsed: Vec::new(),
+            file_tree: false,
         }
     }
 }
@@ -447,6 +450,7 @@ fn parse_old(bytes: &[u8]) -> Result<Settings, String> {
             details_width: old.details_width,
             changes_width: old.changes_width,
             collapsed: old.collapsed,
+            file_tree: false,
         },
         session: Session {
             tabs: old.tabs,

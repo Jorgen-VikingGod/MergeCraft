@@ -761,8 +761,11 @@ Short SHA	Kurzer SHA	SHA court	SHA corto
 Shortcut: {key}	Tastenkürzel: {key}	Raccourci : {key}	Atajo: {key}
 Show	Anzeigen	Afficher	Mostrar
 Show all branches	Alle Branches zeigen	Afficher toutes les branches	Mostrar todas las ramas
+Show as list	Als Liste anzeigen	Afficher en liste	Mostrar como lista
+Show as tree	Als Baum anzeigen	Afficher en arborescence	Mostrar como árbol
 Show conflicts	Konflikte anzeigen	Afficher les conflits	Mostrar conflictos
 Show data folder	Datenordner anzeigen	Afficher le dossier de données	Mostrar la carpeta de datos
+Show files as tree	Dateien als Baum anzeigen	Afficher les fichiers en arborescence	Mostrar archivos como árbol
 Show in Explorer	Im Explorer anzeigen	Afficher dans l’Explorateur	Mostrar en el Explorador
 Show in file manager	Im Dateimanager anzeigen	Afficher dans le gestionnaire de fichiers	Mostrar en el gestor de archivos
 Show in graph	Im Graphen zeigen	Afficher dans le graphe	Mostrar en el gráfico

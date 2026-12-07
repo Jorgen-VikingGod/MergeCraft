@@ -9,6 +9,7 @@ use mergecraft_core::model::{FileChange, RefLabel};
 use super::{Cx, icon};
 use crate::app::{Message, Splitter};
 use crate::i18n::tr;
+use crate::logic::FileTreeRow;
 use crate::theme::{Colors, Look};
 
 const SMALL_BUTTON: f32 = 24.0;
@@ -580,14 +581,19 @@ pub struct FileRow {
 
 pub const FILE_ROW: f32 = 26.0;
 
+/// How far each level of a file tree is moved in.
+const TREE_INDENT: f32 = 16.0;
+
 /// A row in a file list: status letter, folder, name. Clicks are up to the caller.
 /// `action` is the icon of a button that appears when the row is hovered or selected.
+/// `depth` is the row's level in a tree, which shows the name without its folder.
 pub fn file_row(
     ui: &mut Ui,
     cx: &Cx,
     file: &FileChange,
     selected: bool,
     action: Option<&str>,
+    depth: Option<usize>,
 ) -> FileRow {
     let look = cx.look();
     let c = &look.c;
@@ -610,6 +616,10 @@ pub fn file_row(
         Some(at) => file.path.split_at(at + 1),
         None => ("", file.path.as_str()),
     };
+    let (dir, indent) = match depth {
+        Some(depth) => ("", depth as f32 * TREE_INDENT),
+        None => (dir, 0.0),
+    };
     let letter = if file.status == "?" {
         "+"
     } else {
@@ -618,7 +628,7 @@ pub fn file_row(
     let painter = ui.painter().with_clip_rect(body.intersect(ui.clip_rect()));
     let mid = body.center().y;
     painter.text(
-        Pos2::new(body.left() + 16.0, mid),
+        Pos2::new(body.left() + indent + 16.0, mid),
         Align2::CENTER_CENTER,
         letter,
         look.mono(11.0),
@@ -630,7 +640,7 @@ pub fn file_row(
     } else {
         c.text_muted
     };
-    let mut x = body.left() + 32.0;
+    let mut x = body.left() + indent + 32.0;
     let font = look.ui(13.0);
     if let Some(orig) = &file.orig_path {
         x += paint_text(
@@ -656,6 +666,135 @@ pub fn file_row(
         row,
         action: clicked,
     }
+}
+
+/// A folder in a file list shown as a tree: an arrow, the folder's name and how many files it
+/// holds. A click is up to the caller (it opens or closes the folder). `action` is as in
+/// `file_row`, for all the files in the folder.
+pub fn folder_row(
+    ui: &mut Ui,
+    cx: &Cx,
+    name: &str,
+    depth: usize,
+    open: bool,
+    files: usize,
+    action: Option<&str>,
+) -> FileRow {
+    let look = cx.look();
+    let c = &look.c;
+    let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), FILE_ROW), Sense::click());
+    let body = rect.shrink2(vec2(4.0, ROW_INSET));
+    let hovered = ui.rect_contains_pointer(rect);
+    if hovered {
+        hover_fill(ui, look, body, 4.0);
+    }
+    let left = body.left() + depth as f32 * TREE_INDENT;
+    let mid = body.center().y;
+    let arrow = if open {
+        "chevron-down"
+    } else {
+        "chevron-right"
+    };
+    icon::paint(
+        ui,
+        arrow,
+        Rect::from_center_size(Pos2::new(left + 16.0, mid), Vec2::splat(12.0)),
+        c.text_muted,
+    );
+    icon::paint(
+        ui,
+        "folder",
+        Rect::from_center_size(Pos2::new(left + 32.0, mid), Vec2::splat(14.0)),
+        c.text_muted,
+    );
+    let painter = ui.painter().with_clip_rect(body.intersect(ui.clip_rect()));
+    let mut clicked = false;
+    if let (Some(name), true) = (action, hovered) {
+        let button = Rect::from_center_size(Pos2::new(body.right() - 18.0, mid), vec2(26.0, 22.0));
+        let response = ui.interact(button, row.id.with("action"), Sense::click());
+        icon_in(ui, look, &response, button, name, 14.0, true);
+        clicked = response.clicked();
+    } else {
+        painter.text(
+            Pos2::new(body.right() - 8.0, mid),
+            Align2::RIGHT_CENTER,
+            files.to_string(),
+            look.ui(11.0),
+            c.text_faint,
+        );
+    }
+    paint_text(
+        &painter,
+        Pos2::new(left + 44.0, mid),
+        name,
+        look.ui(13.0),
+        c.text,
+    );
+    FileRow {
+        row,
+        action: clicked,
+    }
+}
+
+/// The rows of a file list: each file in turn, or folders and files when shown as a tree.
+pub fn list_rows(
+    files: &[FileChange],
+    tree: bool,
+    closed: &dyn Fn(&str) -> bool,
+) -> Vec<FileTreeRow> {
+    if tree {
+        crate::logic::file_tree(files.iter().map(|file| file.path.as_str()), closed)
+    } else {
+        (0..files.len())
+            .map(|index| FileTreeRow::File { index, depth: 0 })
+            .collect()
+    }
+}
+
+/// The small switch between a file list of paths and one of folders. Gives the new choice.
+pub fn list_mode(ui: &mut Ui, look: &Look, tree: bool) -> Option<bool> {
+    let c = &look.c;
+    let (frame, _) = ui.allocate_exact_size(vec2(2.0 * 24.0 + 2.0, 22.0), Sense::hover());
+    ui.painter().rect_filled(frame, 6.0, c.panel);
+    ui.painter()
+        .rect_stroke(frame, 6.0, Stroke::new(1.0, c.border), StrokeKind::Inside);
+    let mut chosen = None;
+    for (index, (name, hint)) in [("list", "Show as list"), ("tree", "Show as tree")]
+        .into_iter()
+        .enumerate()
+    {
+        let part = Rect::from_min_size(
+            Pos2::new(frame.left() + 1.0 + index as f32 * 24.0, frame.top() + 1.0),
+            vec2(24.0, frame.height() - 2.0),
+        );
+        let response = ui
+            .interact(
+                part,
+                ui.scope_id().with(("list-mode", index)),
+                Sense::click(),
+            )
+            .on_hover_text(tr(hint));
+        let on = (index == 1) == tree;
+        let color = if on {
+            ui.painter().rect_filled(part, 5.0, c.accent);
+            Color32::WHITE
+        } else {
+            if response.hovered() {
+                ui.painter().rect_filled(part, 5.0, c.hover_strong);
+            }
+            c.text_muted
+        };
+        icon::paint(
+            ui,
+            name,
+            Rect::from_center_size(part.center(), Vec2::splat(13.0)),
+            color,
+        );
+        if response.clicked() && !on {
+            chosen = Some(index == 1);
+        }
+    }
+    chosen
 }
 
 // ------------------------------------------------------------------ badges

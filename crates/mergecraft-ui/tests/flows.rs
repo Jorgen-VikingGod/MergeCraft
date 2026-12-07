@@ -2009,6 +2009,68 @@ async fn ctrl_a_selects_every_file_of_the_focused_list() {
 }
 
 #[tokio::test]
+async fn files_shown_as_a_tree_fold_and_keep_their_order_for_the_keys() {
+    let f = empty_fixture();
+    std::fs::create_dir_all(f.path.join("zz")).unwrap();
+    f.commit("m.txt", "one\n", "first");
+    f.commit("zz/a.txt", "two\n", "second");
+    f.commit("zz/b.txt", "three\n", "third");
+    for file in ["m.txt", "zz/a.txt", "zz/b.txt"] {
+        f.write(file, "changed\n");
+    }
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    drive(&mut app, Message::SetFileTree(true)).await;
+    assert!(app.settings.layout.file_tree);
+    let screen = Screen::new();
+    let frame = screen.show(&app);
+    assert!(
+        frame.texts.iter().any(|(text, _)| text == "zz"),
+        "the folder has a row of its own"
+    );
+    assert!(
+        !frame.has("zz/"),
+        "and its files are shown without it: {:?}",
+        frame.texts
+    );
+
+    // In the tree the folder comes first, so Down goes from its last file to m.txt.
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "zz/b.txt".into()),
+    )
+    .await;
+    drive(
+        &mut app,
+        Message::Key(egui::Key::ArrowDown, Modifiers::NONE),
+    )
+    .await;
+    let focus = |app: &App| app.current().unwrap().focus.clone().unwrap().1;
+    assert_eq!(focus(&app), "m.txt");
+
+    // A click on the folder closes it, and the keys pass over what it holds.
+    let clicked = screen.click(&app, "zz", PointerButton::Primary);
+    assert!(
+        clicked
+            .iter()
+            .any(|message| matches!(message, Message::ToggleFolder(_, path) if path == "zz")),
+        "{clicked:?}"
+    );
+    for message in clicked {
+        drive(&mut app, message).await;
+    }
+    assert!(
+        !screen.show(&app).has("a.txt"),
+        "a closed folder hides its files"
+    );
+    drive(&mut app, Message::Key(egui::Key::ArrowUp, Modifiers::NONE)).await;
+    assert_eq!(focus(&app), "m.txt", "nothing above m.txt is shown");
+
+    drive(&mut app, Message::SetFileTree(false)).await;
+    assert!(Screen::new().show(&app).has("zz/"), "paths again");
+}
+
+#[tokio::test]
 async fn arrow_keys_move_through_the_changed_files_not_the_commits() {
     let f = empty_fixture();
     f.commit("a.txt", "one\n", "first");

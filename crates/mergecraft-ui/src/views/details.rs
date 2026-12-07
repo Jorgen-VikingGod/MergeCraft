@@ -4,19 +4,21 @@ use egui::{Align, Align2, Color32, Label, Layout, Margin, RichText, Sense, Ui, v
 use mergecraft_core::model::FileChange;
 
 use super::widgets::{
-    FILE_ROW, GRIP, accent, badge, btn, danger, file_row, fill, heading, hline, mono, muted,
-    placeholder, region, rows, scroll, split_x, splitter, text,
+    FILE_ROW, GRIP, accent, badge, btn, danger, file_row, fill, folder_row, heading, hline,
+    list_mode, list_rows, mono, muted, placeholder, region, rows, scroll, split_x, splitter, text,
 };
 use super::{Cx, diff};
 use crate::actions::{Action, MenuRequest};
-use crate::app::{Message, PaneKey, RepoTab, Splitter};
+use crate::app::{Listing, Message, PaneKey, RepoTab, Splitter};
 use crate::command::Command;
 use crate::i18n::{tr, trf};
-use crate::logic::{full_date, initials, name_hue, plural, short_sha};
+use crate::logic::{FileTreeRow, full_date, initials, name_hue, plural, short_sha};
 
+#[allow(clippy::too_many_arguments)]
 fn files(
     ui: &mut Ui,
     cx: &Cx,
+    tab: &RepoTab,
     id: &str,
     list: &[FileChange],
     selected: Option<&str>,
@@ -36,6 +38,9 @@ fn files(
         });
         return;
     }
+    let tree = cx.app.settings.layout.file_tree;
+    let closed = |path: &str| tab.folder_closed(Listing::Details, path);
+    let shown = list_rows(list, tree, &closed);
     // Only the rows in view are laid out: a commit can change thousands of files. One picked
     // with the keyboard is scrolled to, as it may not be drawn yet.
     let last_picked = egui::Id::unique(("files-picked", id));
@@ -44,17 +49,44 @@ fn files(
         None
     } else {
         ui.data_mut(|data| data.insert_temp(last_picked, selected.map(str::to_owned)));
-        selected.and_then(|path| list.iter().position(|file| file.path == path))
+        selected.and_then(|path| {
+            shown.iter().position(
+                |row| matches!(row, FileTreeRow::File { index, .. } if list[*index].path == path),
+            )
+        })
     };
     let scrolled = rows(
         ui,
         scroll(("files", id)),
         FILE_ROW,
-        list.len(),
+        shown.len(),
         reveal,
-        |ui, index| {
+        |ui, at| {
+            let (index, depth) = match &shown[at] {
+                FileTreeRow::File { index, depth } => (*index, *depth),
+                FileTreeRow::Folder {
+                    path,
+                    name,
+                    depth,
+                    open,
+                    files,
+                } => {
+                    let row = folder_row(ui, cx, name, *depth, *open, *files, None);
+                    if row.row.clicked() {
+                        cx.send(Message::ToggleFolder(Listing::Details, path.clone()));
+                    }
+                    return;
+                }
+            };
             let file = &list[index];
-            let row = file_row(ui, cx, file, selected == Some(file.path.as_str()), None);
+            let row = file_row(
+                ui,
+                cx,
+                file,
+                selected == Some(file.path.as_str()),
+                None,
+                tree.then_some(depth),
+            );
             if row.row.clicked() {
                 cx.send(Message::PickFile(file.path.clone()));
             } else if row.row.secondary_clicked()
@@ -69,6 +101,13 @@ fn files(
         },
     );
     super::widgets::scroll_shadows(ui, cx.look(), &scrolled);
+}
+
+/// The list-or-tree switch of the file lists.
+pub(super) fn mode_switch(ui: &mut Ui, cx: &Cx) {
+    if let Some(tree) = list_mode(ui, cx.look(), cx.app.settings.layout.file_tree) {
+        cx.send(Message::SetFileTree(tree));
+    }
 }
 
 /// `mode` "revert" lets the hunks of the diff be taken back out of the working tree.
@@ -324,6 +363,10 @@ pub fn commit(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
                     &[("files", &plural(detail.files.len(), "file"))],
                 ),
             );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(10.0);
+                mode_switch(ui, cx);
+            });
         });
         ui.add_space(4.0);
         if detail.parents.len() > 1 {
@@ -335,6 +378,7 @@ pub fn commit(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
         files(
             ui,
             cx,
+            tab,
             &detail.sha,
             &detail.files,
             tab.selected_file.as_deref(),
@@ -404,6 +448,9 @@ pub fn compare(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
                         if btn(ui, look, "Close", true) {
                             cx.send(Message::CompareClose);
                         }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            mode_switch(ui, cx);
+                        });
                     });
                 });
             hline(ui, look);
@@ -414,6 +461,7 @@ pub fn compare(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
             files(
                 ui,
                 cx,
+                tab,
                 "compare",
                 list,
                 state.selected.as_deref(),
@@ -471,6 +519,7 @@ pub fn stash(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
                             }));
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            mode_switch(ui, cx);
                             if danger(ui, look, "Drop…", true) {
                                 cx.send(Message::Action(Action::DropStash(stash.sha.clone())));
                             }
@@ -481,6 +530,7 @@ pub fn stash(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
             files(
                 ui,
                 cx,
+                tab,
                 "stash",
                 &open.files,
                 open.selected.as_deref(),

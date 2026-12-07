@@ -1898,6 +1898,11 @@ impl App {
                 .key(self.shortcut("view.changes")),
             MenuItem::entry_if("Select all files", in_changes, Message::SelectAllFiles)
                 .key(self.shortcut("files.select_all")),
+            MenuItem::entry(
+                "Show files as tree",
+                Message::SetFileTree(!self.settings.layout.file_tree),
+            )
+            .marked(Mark::Check(self.settings.layout.file_tree)),
             MenuItem::entry_if("Search commits", has_repo, Message::SearchFocus)
                 .key(self.shortcut("search")),
             MenuItem::entry_if("Filter history…", has_repo, act(Action::FilterHistory)),
