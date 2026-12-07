@@ -18,10 +18,25 @@ pub mod menu;
 pub mod settings;
 pub mod task;
 pub mod theme;
+mod updates;
 pub mod views;
 pub mod window;
 
 pub use app::{App, Message};
+
+/// Finishes an update when this process was started as craft-update's helper (Windows), and says
+/// so; the helper then starts the new version itself.
+pub fn finish_update() -> bool {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match craft_update::self_update::finish(&updates::APP, &args) {
+        None => false,
+        Some(Ok(())) => true,
+        Some(Err(error)) => {
+            eprintln!("MergeCraft update helper failed: {error}");
+            true
+        }
+    }
+}
 
 pub fn run() -> eframe::Result {
     bench::mark("main");

@@ -3,6 +3,17 @@
 Besides the `.deb` and `.AppImage` on each GitHub release, the project publishes its own apt
 repository on GitHub Pages.
 
+The release files are named `mergecraft-<version>-<os>-<arch>.<ext>` (`windows-x64.msi`,
+`macos-aarch64.dmg`, `macos-x86_64.dmg`, `linux-x86_64.deb`, `linux-x86_64.AppImage`): MergeCraft's
+updater finds the file for its system by that name, so keep it when changing `release.yml`. The apt
+repository stores each package under its Debian name (`mergecraft_<version>_amd64.deb`).
+
+Up to 0.9.5 the package was called `merge-craft`. Since then it is `mergecraft`, like the program and its
+files. `packaging/deb/take-over.sh` (run by `release.yml`) gives the `.deb` `Breaks`/`Replaces: merge-craft
+(<< 0.9.6~)`, and `apt-repo.yml` publishes a transitional `merge-craft` package with each release
+(`packaging/apt/transitional.sh`) that holds nothing and depends on `mergecraft`, so `apt upgrade` moves
+everyone over.
+
 ## apt repository (automatic once set up)
 
 `.github/workflows/apt-repo.yml` runs after "Release installers" finishes for a release. It takes

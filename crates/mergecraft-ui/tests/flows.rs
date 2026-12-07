@@ -2581,6 +2581,33 @@ async fn the_menu_bar_offers_the_app_and_its_choices_persist() {
 }
 
 #[tokio::test]
+async fn help_checks_for_updates_and_the_check_at_start_can_be_turned_off() {
+    use mergecraft_ui::app::Effect;
+    let f = fixture();
+    let mut app = opened(&f, true).await;
+    assert!(
+        app.settings.general.check_for_updates,
+        "MergeCraft looks for updates at start unless told not to"
+    );
+
+    // Help offers the check; the window's updater runs it.
+    let menus = app.bar_menus();
+    let (_, help) = menus.iter().find(|(title, _)| *title == "Help").unwrap();
+    let entry = find_entry(help, "Check for updates…").expect("Help offers a check for updates");
+    let message = entry.expect("the entry runs something");
+    assert!(matches!(message, Message::CheckForUpdates));
+    app.effects.clear();
+    drive(&mut app, message).await;
+    assert_eq!(app.effects, [Effect::CheckForUpdates]);
+
+    // Settings › Appearance turns the check at start off, and that is kept.
+    drive(&mut app, Message::SetCheckForUpdates(false)).await;
+    app.flush_settings();
+    let saved = mergecraft_ui::settings::Settings::load(&f.root.join("config"));
+    assert!(!saved.general.check_for_updates);
+}
+
+#[tokio::test]
 async fn many_tabs_scroll_the_one_in_front_into_view_and_are_listed_in_the_menu() {
     let f = fixture();
     let mut app = opened(&f, true).await;

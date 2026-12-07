@@ -32,6 +32,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-core/src/store.rs`, `repos.rs`, `paths.rs` | Recent repositories and `config_dir()`; opening repositories; path handling |
 | `crates/mergecraft-core/tests/ops.rs` | Operations against real git in throwaway repositories |
 | `crates/mergecraft-core/examples/refresh_bench.rs` | Times a refresh (status, refs and log) and counts the git processes it starts |
+| `crates/mergecraft-ui/src/updates.rs` | New releases (craft-update): Help › Check for updates…, the check at start, the update prompt and installing |
 | `crates/mergecraft-ui/src/bench.rs` | The benchmark probe (`MERGECRAFT_BENCH`): launch marks, time to the first drawn history, scroll frame times |
 | `crates/mergecraft-ui/src/app.rs` | `App`, `Message`, and `App::update`, where all state changes happen |
 | `crates/mergecraft-ui/src/craft.rs` | The craft-ui runtime on the window: `install()`, the `FrameInput` of each frame (scale, light or dark, accent), the menu bar as commands and back to `Message`s |
@@ -52,7 +53,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-ui/assets/icon.png` | App icon used for the installers |
 | `.github/workflows/rust.yml` | Lint and tests on Linux, macOS and Windows, for pull requests (not for pushes to `main`) |
 | `.github/workflows/release.yml` | Installers (msi, dmg for both Mac chips, deb, AppImage), attached to a published release |
-| `.github/workflows/apt-repo.yml`, `packaging/apt/` | Signed apt repository on GitHub Pages, updated after each release |
+| `.github/workflows/apt-repo.yml`, `packaging/apt/` | Signed apt repository on GitHub Pages, updated after each release; `packaging/deb/` finishes the `.deb` |
 | `.github/dependabot.yml` | Keeps the pinned actions current |
 | `docs/distribution.md` | Installers, the apt repository and its signing key |
 | `release-notes/vX.Y.Z.md` | One file per release |
@@ -153,7 +154,7 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
 - Add dependencies to the crate's `Cargo.toml` and commit `Cargo.lock`. `eframe`, `egui` and `egui_extras`
   are pinned to exact versions.
 - Shared libraries come from `storytold/craft-libs` (`craft-*` crates: atomic, automation, behavior, dialogs,
-  host, i18n, keymap, menu, platform, quit, settings, theme, ui, window), all pinned to **one** commit. If you
+  host, i18n, keymap, menu, platform, quit, settings, theme, ui, update, window), all pinned to **one** commit. If you
   move one pin, move them all to the same commit, and keep the craft-libs commit of the other Craft apps in
   step where you can (HybridSliceCraft still pins an older one, from before craft-ui).
 - craft-libs builds on storytold's egui and winit forks. The root `Cargo.toml` patches every egui crate
@@ -197,10 +198,21 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
   `ui.set`, `ui.resize`, `ui.menu.list`, `ui.menu.invoke`, `rebase.actions` and `app.quit`. A new thing a
   script needs to open or read goes there. Launch it with `MERGECRAFT_CONFIG_DIR` set, as tests do.
 - `MERGECRAFT_SHOT_OPEN=settings` (and `menu`, `pull`, `changes`, `split`, `rebase`, `delete`, `checkout`,
-  `discards`, `clone`, `lfs`, `about`, `palette`, `branch-menu`, or `settings:git` and the other settings pages) opens that
+  `discards`, `clone`, `lfs`, `about`, `palette`, `branch-menu`, `update` (the prompt for a made-up release), or `settings:git` and the other settings pages) opens that
   before the picture is taken. With `rebase`, `MERGECRAFT_SHOT_REBASE_BASE=<sha>` rebases onto that commit and
   `MERGECRAFT_SHOT_REBASE_ACTIONS=pick,reword,squash,…` sets each step's action. Set `language = "de"` under `[general]` in the test folder's `config.toml`
   to look at a translated window.
+- Updates come from craft-update (`updates.rs`), which reads the newest GitHub release and picks this system's
+  file by its name, so `release.yml` names them `mergecraft-<version>-<os>-<arch>.<ext>` (`windows-x64`,
+  `macos-aarch64`, `macos-x86_64`, `linux-x86_64`); a test in `updates.rs` checks that each system finds its file.
+  Downloads are checked against the SHA-256 GitHub publishes. A dmg or AppImage copy installs the update and
+  restarts, and so does a `.deb` (through `pkexec apt-get`); the Windows msi (not code-signed) gets the download
+  page instead. The Debian package is `mergecraft` (`package-name`); up to 0.9.5 it was `merge-craft`, which the
+  apt repository keeps as a transitional package (`packaging/deb/take-over.sh`, `packaging/apt/transitional.sh`). The check at start
+  never runs in a debug build, a picture, a benchmark or a controlled run; `MERGECRAFT_PRETEND_VERSION=0.9.0` makes
+  a copy believe it is that version, to try a check against the real releases. Its dialogs draw on a craft-ui
+  `DialogHost` of their own and take their words from the window's craft-ui `Host` (`craft.rs`), which reads
+  MergeCraft's catalogs: their English texts need lines in `translations.tsv` like any other.
 - The test `Screen` in `flows.rs` installs the craft-ui runtime (`mergecraft_ui::install_runtime`) and moves its
   clock on with each frame: a submenu opens only once the pointer rests on its row (`Screen::rest`).
 - Tests run side by side in one process, and the interface language is global: don't switch it to another

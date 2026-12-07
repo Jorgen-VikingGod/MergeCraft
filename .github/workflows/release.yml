@@ -30,19 +30,23 @@ jobs:
           - name: Windows (msi)
             os: windows-latest
             target: x86_64-pc-windows-msvc
+            asset: windows-x64
             formats: -f wix
           - name: macOS Apple silicon (dmg)
             os: macos-latest
             target: aarch64-apple-darwin
+            asset: macos-aarch64
             formats: -f dmg
           - name: macOS Intel (dmg)
             os: macos-latest
             target: x86_64-apple-darwin
+            asset: macos-x86_64
             formats: -f dmg
           - name: Linux (deb, AppImage)
             # The oldest supported Ubuntu, so the program runs on older systems too.
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            asset: linux-x86_64
             formats: -f deb -f appimage
     env:
       CARGO_BUILD_TARGET: ${{ matrix.target }}
@@ -124,15 +128,24 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: cargo packager --release ${{ matrix.formats }} --target ${{ matrix.target }}
 
-      - name: Name the files by platform
+      - name: Let the package take over from merge-craft, its old name
+        if: runner.os == 'Linux'
         shell: bash
         run: |
+          for deb in target/packages/*.deb; do
+            ./packaging/deb/take-over.sh "$deb"
+          done
+
+      - name: Name the files by platform
+        # mergecraft-<version>-<os>-<arch>.<ext>: the names MergeCraft's updater looks for
+        # (craft-update; the test in crates/mergecraft-ui/src/updates.rs).
+        shell: bash
+        run: |
+          version=$(perl -ne 'if (/^version = "([^"]+)"/) { print $1; exit }' Cargo.toml)
           cd target/packages
           for f in *.msi *.dmg *.deb *.AppImage; do
             [ -e "$f" ] || continue
-            case "$f" in
-              *.dmg) mv "$f" "${f%.dmg}_${{ matrix.target }}.dmg" ;;
-            esac
+            mv "$f" "mergecraft-$version-${{ matrix.asset }}.${f##*.}"
           done
           ls -la
 

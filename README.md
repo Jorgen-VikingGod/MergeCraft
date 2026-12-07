@@ -219,10 +219,16 @@ On Debian and Ubuntu (64-bit) you can install from the apt repository, which als
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://jorgen-vikinggod.github.io/MergeCraft/mergecraft.gpg | sudo tee /etc/apt/keyrings/mergecraft.gpg >/dev/null
 echo "deb [signed-by=/etc/apt/keyrings/mergecraft.gpg] https://jorgen-vikinggod.github.io/MergeCraft stable main" | sudo tee /etc/apt/sources.list.d/mergecraft.list
-sudo apt update && sudo apt install merge-craft
+sudo apt update && sudo apt install mergecraft
 ```
 
-The package is called `merge-craft`; the program it installs is started as `mergecraft`. The installers aren't
+Up to 0.9.5 the package was called `merge-craft`; `sudo apt upgrade` moves an installation over to `mergecraft`.
+
+MergeCraft looks for a newer release when it starts (*Settings › Appearance* turns that off), and *Help › Check
+for updates…* looks right away. Installed from the `.dmg`, the `.AppImage` or the `.deb`, it downloads the update,
+checks it against the checksum GitHub publishes, installs it (a `.deb` asks for your password) and starts again; the
+Windows installer isn't code-signed yet, so there it offers the download page. The
+installers aren't
 code-signed yet (apart from the ad-hoc signature Apple silicon requires), so macOS and Windows may ask you
 to confirm the first start.
 
@@ -395,6 +401,7 @@ mergecraft-ui (egui, craft-ui) ──function calls──►  mergecraft-core  �
 | `crates/mergecraft-ui/src/app.rs` | Application state, messages and the update loop |
 | `crates/mergecraft-ui/src/command.rs` / `actions.rs` | Git operations as data / dialogs and context menus |
 | `crates/mergecraft-ui/src/views/` | Everything drawn on screen: history, changes, diff, sidebar, dialogs |
+| `crates/mergecraft-ui/src/updates.rs` | Checking for, downloading and installing new releases |
 
 MergeCraft never uses libgit2 or gitoxide: it runs git and reads its machine-readable output. Line staging
 rebuilds a patch with only the selected lines from the parsed diff and applies it with

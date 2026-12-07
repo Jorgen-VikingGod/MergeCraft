@@ -1024,6 +1024,8 @@ pub enum Effect {
     /// Show a file dialog; the shell answers with [`Message::Picked`] or
     /// [`Message::DialogFailed`].
     Ask(Pick),
+    /// Look for a newer release and show what came of it (`updates.rs`).
+    CheckForUpdates,
 }
 
 /// What a file dialog was opened for.
@@ -1318,6 +1320,10 @@ pub enum Message {
     OpenLfsLocks,
     OpenAbout,
     AboutGit(Answer<String>),
+    /// Help › Check for updates…: the window's updater looks for a newer release.
+    CheckForUpdates,
+    /// Settings › Appearance: look for a newer release when MergeCraft starts.
+    SetCheckForUpdates(bool),
     /// Shows this page of the settings.
     SettingsPage(SettingsPage),
     /// Waits for the next key press for (command, key to replace or `None` to add one).
@@ -2642,6 +2648,15 @@ impl App {
             }
             Message::OpenDiscards => self.open_discards(),
             Message::OpenLfsLocks => self.open_lfs_locks(),
+            Message::CheckForUpdates => {
+                self.effects.push(Effect::CheckForUpdates);
+                Task::none()
+            }
+            Message::SetCheckForUpdates(on) => {
+                self.settings.general.check_for_updates = on;
+                self.save_settings();
+                Task::none()
+            }
             Message::OpenAbout => {
                 self.overlay = Some(Overlay::About { git: None });
                 Task::perform(
