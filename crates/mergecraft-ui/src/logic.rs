@@ -1405,8 +1405,197 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Lru<K, V> {
     }
 }
 
+/// One row of a file list shown as folders: a folder, or a file of the list by its index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileTreeRow {
+    /// `path` is the folder's whole path. `name` joins folders that hold only one folder
+    /// ("src/app"), so a deep path doesn't take a row for each step. `files` counts the files
+    /// under it, however deep.
+    Folder {
+        path: String,
+        name: String,
+        depth: usize,
+        open: bool,
+        files: usize,
+    },
+    File {
+        index: usize,
+        depth: usize,
+    },
+}
+
+#[derive(Default)]
+struct TreeFolder<'a> {
+    folders: BTreeMap<&'a str, TreeFolder<'a>>,
+    files: Vec<(&'a str, usize)>,
+    count: usize,
+}
+
+/// The rows of a file list shown as folders: folders first, then files, each by name. The files
+/// of a folder for which `closed` is true are left out.
+pub fn file_tree<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    closed: &dyn Fn(&str) -> bool,
+) -> Vec<FileTreeRow> {
+    let mut root = TreeFolder::default();
+    for (index, path) in paths.into_iter().enumerate() {
+        let mut folder = &mut root;
+        let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
+        while let Some(part) = parts.next() {
+            folder.count += 1;
+            if parts.peek().is_none() {
+                folder.files.push((part, index));
+            } else {
+                folder = folder.folders.entry(part).or_default();
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    emit_folder(&root, "", 0, closed, &mut rows);
+    rows
+}
+
+fn emit_folder(
+    folder: &TreeFolder,
+    prefix: &str,
+    depth: usize,
+    closed: &dyn Fn(&str) -> bool,
+    rows: &mut Vec<FileTreeRow>,
+) {
+    for (name, child) in &folder.folders {
+        let mut child = child;
+        let mut path = if prefix.is_empty() {
+            (*name).to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let mut label = (*name).to_owned();
+        while child.files.is_empty()
+            && child.folders.len() == 1
+            && let Some((inner, below)) = child.folders.iter().next()
+        {
+            path = format!("{path}/{inner}");
+            label = format!("{label}/{inner}");
+            child = below;
+        }
+        let open = !closed(&path);
+        rows.push(FileTreeRow::Folder {
+            path: path.clone(),
+            name: label,
+            depth,
+            open,
+            files: child.count,
+        });
+        if open {
+            emit_folder(child, &path, depth + 1, closed, rows);
+        }
+    }
+    let mut files = folder.files.clone();
+    files.sort();
+    rows.extend(
+        files
+            .into_iter()
+            .map(|(_, index)| FileTreeRow::File { index, depth }),
+    );
+}
+
+/// The order in which a file list shows its files, as indexes into it: the list's own order,
+/// or the tree's without the files of closed folders. Up, Down and Shift+click follow it.
+pub fn shown_order<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    tree: bool,
+    closed: &dyn Fn(&str) -> bool,
+) -> Vec<usize> {
+    if !tree {
+        return paths
+            .into_iter()
+            .enumerate()
+            .map(|(index, _)| index)
+            .collect();
+    }
+    file_tree(paths, closed)
+        .into_iter()
+        .filter_map(|row| match row {
+            FileTreeRow::File { index, .. } => Some(index),
+            FileTreeRow::Folder { .. } => None,
+        })
+        .collect()
+}
+
+/// The paths in `folder`, however deep.
+pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|path| {
+            path.strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_file_tree_puts_folders_first_and_joins_lone_folders() {
+        let paths = [
+            "CHANGELOG.md",
+            "crates/app/src/ui/graph.rs",
+            "crates/app/src/ui/repo.rs",
+            "crates/core/src/actions.rs",
+            "crates/core/src/lib.rs",
+            "README.md",
+        ];
+        let open = |_: &str| false;
+        let rows = file_tree(paths, &open);
+        let folder = |path: &str, name: &str, depth, files| FileTreeRow::Folder {
+            path: path.into(),
+            name: name.into(),
+            depth,
+            open: true,
+            files,
+        };
+        let file = |index, depth| FileTreeRow::File { index, depth };
+        assert_eq!(
+            rows,
+            vec![
+                folder("crates", "crates", 0, 4),
+                folder("crates/app/src/ui", "app/src/ui", 1, 2),
+                file(1, 2),
+                file(2, 2),
+                folder("crates/core/src", "core/src", 1, 2),
+                file(3, 2),
+                file(4, 2),
+                file(0, 0),
+                file(5, 0),
+            ]
+        );
+        // A closed folder keeps its row and hides what it holds.
+        let closed = |path: &str| path == "crates/app/src/ui";
+        let rows = file_tree(paths, &closed);
+        assert_eq!(rows.len(), 7);
+        assert!(matches!(
+            &rows[1],
+            FileTreeRow::Folder {
+                open: false,
+                files: 2,
+                ..
+            }
+        ));
+        assert_eq!(
+            shown_order(paths, true, &closed),
+            vec![3, 4, 0, 5],
+            "the keys skip the files of a closed folder"
+        );
+        assert_eq!(shown_order(paths, false, &closed), vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn files_under_a_folder_are_those_inside_it() {
+        let paths = ["src/a.rs", "src/ui/b.rs", "srcx/c.rs", "src"];
+        assert_eq!(files_under(paths, "src"), vec!["src/a.rs", "src/ui/b.rs"]);
+    }
 
     #[test]
     fn remote_urls_lead_to_the_hosts_pages() {

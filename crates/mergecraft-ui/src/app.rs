@@ -50,11 +50,19 @@ pub enum View {
     Stash,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Area {
     Unstaged,
     Staged,
     Conflicts,
+}
+
+/// A file list that can be shown as folders, for remembering which folders are closed. The
+/// files of a commit, a comparison and a stash share one, as the pane shows one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Listing {
+    Changes(Area),
+    Details,
 }
 
 /// Which diff a message is about.
@@ -366,6 +374,8 @@ pub struct RepoTab {
     pub focus: Option<(Area, String)>,
     pub picked: (Area, Vec<String>),
     pub pick_anchor: Option<String>,
+    /// Folders closed in the file lists shown as a tree, by their whole path.
+    pub closed_folders: HashSet<(Listing, String)>,
     pub changes_pane: DiffPane,
     pub summary: String,
     pub body: String,
@@ -466,6 +476,7 @@ impl RepoTab {
             focus: None,
             picked: (Area::Unstaged, Vec::new()),
             pick_anchor: None,
+            closed_folders: HashSet::new(),
             changes_pane: DiffPane::default(),
             summary: String::new(),
             body: String::new(),
@@ -599,6 +610,19 @@ impl RepoTab {
         self.search
             .as_ref()
             .map_or(&self.commits, |search| &search.results)
+    }
+
+    pub fn folder_closed(&self, listing: Listing, path: &str) -> bool {
+        self.closed_folders.contains(&(listing, path.to_owned()))
+    }
+
+    /// The files of a list in the order they are shown (see `logic::shown_order`).
+    pub fn shown_paths(&self, listing: Listing, files: &[FileChange], tree: bool) -> Vec<String> {
+        let closed = |path: &str| self.folder_closed(listing, path);
+        logic::shown_order(files.iter().map(|file| file.path.as_str()), tree, &closed)
+            .into_iter()
+            .map(|index| files[index].path.clone())
+            .collect()
     }
 
     pub fn files_in(&self, area: Area) -> std::borrow::Cow<'_, [FileChange]> {
@@ -1321,6 +1345,10 @@ pub enum Message {
     /// The system draws the title bar from the next start on, or no longer does.
     ToggleSystemTitleBar,
     SetSplit(bool),
+    /// Show the file lists as folders (true) or as paths.
+    SetFileTree(bool),
+    /// Open or close a folder of a file list shown as a tree.
+    ToggleFolder(Listing, String),
     SetContext(String),
     SetIgnoreWhitespace(bool),
     SetSyntax(bool),
@@ -3149,6 +3177,20 @@ impl App {
                 self.system_dark = dark;
                 self.restyle()
             }
+            Message::SetFileTree(tree) => {
+                self.settings.layout.file_tree = tree;
+                self.save_settings();
+                Task::none()
+            }
+            Message::ToggleFolder(listing, path) => {
+                if let Some(tab) = self.current_mut() {
+                    let key = (listing, path);
+                    if !tab.closed_folders.remove(&key) {
+                        tab.closed_folders.insert(key);
+                    }
+                }
+                Task::none()
+            }
             Message::SetSplit(split) => {
                 self.set_split(split);
                 Task::none()
@@ -4700,10 +4742,11 @@ impl App {
 
     fn file_picked(&mut self, area: Area, path: String) -> Task<Message> {
         let modifiers = self.modifiers;
+        let tree = self.settings.layout.file_tree;
         let Some(tab) = self.current_mut() else {
             return Task::none();
         };
-        pick_file_in(tab, area, path, modifiers);
+        pick_file_in(tab, area, path, modifiers, tree);
         self.reload_changes()
     }
 
@@ -5590,15 +5633,12 @@ impl App {
             Key::ArrowDown => 1,
             _ => return None,
         };
+        let tree = self.settings.layout.file_tree;
         let tab = self.current()?;
         let (paths, current, pick): FileList = match tab.view {
             View::Changes => {
                 let (area, path) = tab.focus.clone()?;
-                let paths = tab
-                    .files_in(area)
-                    .iter()
-                    .map(|file| file.path.clone())
-                    .collect();
+                let paths = tab.shown_paths(Listing::Changes(area), &tab.files_in(area), tree);
                 (
                     paths,
                     Some(path),
@@ -5607,20 +5647,20 @@ impl App {
             }
             View::Stash => {
                 let stash = tab.stash.as_ref()?;
-                let paths = stash.files.iter().map(|file| file.path.clone()).collect();
+                let paths = tab.shown_paths(Listing::Details, &stash.files, tree);
                 (paths, stash.selected.clone(), Box::new(Message::PickFile))
             }
             View::History if tab.files_focused => {
                 let (paths, current) = match &tab.compare {
                     Some(compare) => (
                         compare.result.as_ref().map_or_else(Vec::new, |result| {
-                            result.files.iter().map(|file| file.path.clone()).collect()
+                            tab.shown_paths(Listing::Details, &result.files, tree)
                         }),
                         compare.selected.clone(),
                     ),
                     None => (
                         tab.detail.as_ref().map_or_else(Vec::new, |detail| {
-                            detail.files.iter().map(|file| file.path.clone()).collect()
+                            tab.shown_paths(Listing::Details, &detail.files, tree)
                         }),
                         tab.selected_file.clone(),
                     ),
@@ -5792,12 +5832,10 @@ fn pick_all_in(tab: &mut RepoTab) -> bool {
 }
 
 /// Ctrl toggles, Shift selects a range from the anchor, a plain click selects one file.
-fn pick_file_in(tab: &mut RepoTab, area: Area, path: String, modifiers: Modifiers) {
-    let list: Vec<String> = tab
-        .files_in(area)
-        .iter()
-        .map(|file| file.path.clone())
-        .collect();
+/// Shift+click takes the files between in the order they are shown, which in a tree leaves
+/// out those of closed folders.
+fn pick_file_in(tab: &mut RepoTab, area: Area, path: String, modifiers: Modifiers, tree: bool) {
+    let list = tab.shown_paths(Listing::Changes(area), &tab.files_in(area), tree);
     let same_area = tab.picked.0 == area;
     let paths = if modifiers.command && same_area {
         let mut paths = tab.picked.1.clone();
@@ -6142,13 +6180,58 @@ mod tests {
     #[test]
     fn picking_supports_ctrl_and_shift() {
         let mut tab = tab_with(&["a", "b", "c", "d"], &[]);
-        pick_file_in(&mut tab, Area::Unstaged, "b".into(), Modifiers::NONE);
+        pick_file_in(&mut tab, Area::Unstaged, "b".into(), Modifiers::NONE, false);
         assert_eq!(tab.picked.1, ["b"]);
-        pick_file_in(&mut tab, Area::Unstaged, "d".into(), Modifiers::SHIFT);
+        pick_file_in(
+            &mut tab,
+            Area::Unstaged,
+            "d".into(),
+            Modifiers::SHIFT,
+            false,
+        );
         assert_eq!(tab.picked.1, ["b", "c", "d"]);
-        pick_file_in(&mut tab, Area::Unstaged, "c".into(), Modifiers::COMMAND);
+        pick_file_in(
+            &mut tab,
+            Area::Unstaged,
+            "c".into(),
+            Modifiers::COMMAND,
+            false,
+        );
         assert_eq!(tab.picked.1, ["b", "d"]);
         assert_eq!(tab.focus, Some((Area::Unstaged, "c".to_owned())));
+    }
+
+    #[test]
+    fn shift_picking_in_a_tree_follows_the_rows_shown() {
+        // Shown as: src/ (src/a, src/b), then top, z.
+        let mut tab = tab_with(&["src/a", "top", "src/b", "z"], &[]);
+        pick_file_in(
+            &mut tab,
+            Area::Unstaged,
+            "src/a".into(),
+            Modifiers::NONE,
+            true,
+        );
+        pick_file_in(
+            &mut tab,
+            Area::Unstaged,
+            "top".into(),
+            Modifiers::SHIFT,
+            true,
+        );
+        assert_eq!(tab.picked.1, ["src/a", "src/b", "top"]);
+        // The files of a closed folder aren't taken along.
+        tab.closed_folders
+            .insert((Listing::Changes(Area::Unstaged), "src".into()));
+        pick_file_in(
+            &mut tab,
+            Area::Unstaged,
+            "top".into(),
+            Modifiers::NONE,
+            true,
+        );
+        pick_file_in(&mut tab, Area::Unstaged, "z".into(), Modifiers::SHIFT, true);
+        assert_eq!(tab.picked.1, ["top", "z"]);
     }
 
     #[test]

@@ -4,15 +4,16 @@ use egui::{Align, Layout, Margin, Ui, vec2};
 use mergecraft_core::model::{FileChange, Operation};
 
 use super::widgets::{
-    FILE_ROW, GRIP, accent, area_edit, bar, btn, check, danger, file_row, fill, heading, line_edit,
-    muted, placeholder, region, rows, scroll, split_x, split_y, splitter, text, warning,
+    FILE_ROW, GRIP, accent, area_edit, bar, btn, check, danger, file_row, fill, folder_row,
+    heading, line_edit, list_rows, muted, placeholder, region, rows, scroll, split_x, split_y,
+    splitter, text, warning,
 };
 use super::{Cx, diff, icon};
 use crate::actions::{Action, MenuRequest};
-use crate::app::{Area, Message, PaneKey, RepoTab, Splitter};
+use crate::app::{Area, Listing, Message, PaneKey, RepoTab, Splitter};
 use crate::command::Command;
 use crate::i18n::{tr, trf};
-use crate::logic::plural;
+use crate::logic::{FileTreeRow, files_under, plural};
 
 const SUBJECT_LIMIT: usize = 72;
 const HEADER: f32 = 32.0;
@@ -47,6 +48,16 @@ fn list(ui: &mut Ui, cx: &Cx, tab: &RepoTab, area: Area, files: &[FileChange], e
         }),
         Area::Conflicts => ("edit", Message::OpenConflict),
     };
+    // A folder's button stages or unstages all of it; conflicts are taken one by one.
+    let folder_quick: Option<fn(Vec<String>) -> Message> = match area {
+        Area::Unstaged => Some(|paths| Message::Run(Command::Stage { paths })),
+        Area::Staged => Some(|paths| Message::Run(Command::Unstage { paths })),
+        Area::Conflicts => None,
+    };
+    let tree = cx.app.settings.layout.file_tree;
+    let listing = Listing::Changes(area);
+    let closed = |path: &str| tab.folder_closed(listing, path);
+    let shown = list_rows(files, tree, &closed);
     // A row picked with the keyboard may be out of view, and then it isn't drawn to scroll itself.
     // The focused row is the one moved to (picked keeps list order, so its last one may be the
     // anchor of a selection grown upwards).
@@ -60,18 +71,51 @@ fn list(ui: &mut Ui, cx: &Cx, tab: &RepoTab, area: Area, files: &[FileChange], e
         None
     } else {
         ui.data_mut(|data| data.insert_temp(last_picked, newest.cloned()));
-        newest.and_then(|path| files.iter().position(|file| &file.path == path))
+        newest.and_then(|path| {
+            shown.iter().position(
+                |row| matches!(row, FileTreeRow::File { index, .. } if &files[*index].path == path),
+            )
+        })
     };
     let scrolled = rows(
         ui,
         scroll(("changes", &tab.path, area as u8)),
         FILE_ROW,
-        files.len(),
+        shown.len(),
         reveal,
-        |ui, index| {
+        |ui, at| {
+            let (index, depth) = match &shown[at] {
+                FileTreeRow::File { index, depth } => (*index, *depth),
+                FileTreeRow::Folder {
+                    path,
+                    name,
+                    depth,
+                    open,
+                    files: count,
+                } => {
+                    let action = folder_quick.map(|_| symbol);
+                    let row = folder_row(ui, cx, name, *depth, *open, *count, action);
+                    if row.action
+                        && let Some(quick) = folder_quick
+                    {
+                        let inside = files_under(files.iter().map(|file| file.path.as_str()), path);
+                        cx.send(quick(inside));
+                    } else if row.row.clicked() {
+                        cx.send(Message::ToggleFolder(listing, path.clone()));
+                    }
+                    return;
+                }
+            };
             let file = &files[index];
             let path = file.path.clone();
-            let row = file_row(ui, cx, file, picked.contains(&path), Some(symbol));
+            let row = file_row(
+                ui,
+                cx,
+                file,
+                picked.contains(&path),
+                Some(symbol),
+                tree.then_some(depth),
+            );
             if row.action {
                 cx.send(quick(path));
             } else if row.row.double_clicked() {
@@ -280,6 +324,7 @@ fn lists(ui: &mut Ui, cx: &Cx, tab: &RepoTab) {
                 &[("count", &unstaged.len().to_string())],
             ),
             |ui| {
+                super::details::mode_switch(ui, cx);
                 if unstaged.is_empty() {
                     return;
                 }

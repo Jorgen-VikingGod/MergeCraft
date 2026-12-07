@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use egui::{Color32, Image, Rect, Ui, Vec2};
 
-const PATHS: [(&str, &str); 42] = [
+const PATHS: [(&str, &str); 44] = [
     (
         "fetch",
         "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15",
@@ -120,6 +120,11 @@ const PATHS: [(&str, &str); 42] = [
     ("arrow-up", "M12 19V5M5 12l7-7 7 7"),
     ("arrow-down", "M12 5v14M19 12l-7 7-7-7"),
     ("menu", "M3 6h18M3 12h18M3 18h18"),
+    ("list", "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"),
+    (
+        "tree",
+        "M3 3h7v5H3zM6 8v11h6M6 13h6M14 11h7v4h-7zM14 17h7v4h-7z",
+    ),
 ];
 
 /// The SVG of each icon, strokes in white so that a tint gives the colour.
