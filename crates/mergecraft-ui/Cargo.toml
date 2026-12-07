@@ -25,6 +25,7 @@ craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "9d804
 craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
 craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
 craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
 craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
 craft-window = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -78,6 +79,8 @@ before-packaging-command = "cargo build --release --locked -p mergecraft-ui"
 binaries = [{ path = "mergecraft", main = true }]
 
 [package.metadata.packager.deb]
+# The program's own name; up to 0.9.5 the package was merge-craft (packaging/deb/take-over.sh).
+package-name = "mergecraft"
 depends = ["git", "libxkbcommon0", "libwayland-client0", "libgl1"]
 
 # Unsigned builds still need an ad-hoc signature: Apple Silicon refuses to run anything else.

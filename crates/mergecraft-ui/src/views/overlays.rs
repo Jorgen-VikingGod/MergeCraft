@@ -2040,6 +2040,14 @@ fn settings_appearance(ui: &mut Ui, cx: &Cx) {
             }
             ui.end_row();
         });
+    if let Some(on) = check(
+        ui,
+        values.general.check_for_updates,
+        "Check for updates when MergeCraft starts",
+        true,
+    ) {
+        cx.send(Message::SetCheckForUpdates(on));
+    }
 }
 
 fn settings_diffs(ui: &mut Ui, cx: &Cx) {

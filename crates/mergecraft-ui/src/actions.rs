@@ -1933,6 +1933,7 @@ impl App {
         let help = vec![
             MenuItem::entry("Show data folder", Message::OpenFile(folder)),
             MenuItem::Separator,
+            MenuItem::entry("Check for updates…", Message::CheckForUpdates),
             MenuItem::entry("About MergeCraft", Message::OpenAbout),
         ];
 

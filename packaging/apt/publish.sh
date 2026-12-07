@@ -20,7 +20,12 @@ SUITE=${APT_SUITE:-stable}
 ARCHES=${APT_ARCHES:-amd64}
 
 mkdir -p "$repo/pool/main"
-cp -f "$@" "$repo/pool/main/"
+# Under the Debian name <package>_<version>_<arch>.deb, whatever the release calls the file
+# (mergecraft-<version>-linux-x86_64.deb), so the pruning below finds each package's versions.
+for deb in "$@"; do
+  field() { dpkg-deb --field "$deb" "$1"; }
+  cp -f "$deb" "$repo/pool/main/$(field Package)_$(field Version)_$(field Architecture).deb"
+done
 
 # Keep only the newest few packages of each name.
 for name in $(ls "$repo/pool/main" | sed 's/_.*//' | sort -u); do
@@ -70,8 +75,11 @@ curl -fsSL https://jorgen-vikinggod.github.io/MergeCraft/mergecraft.gpg \
 echo "deb [signed-by=/etc/apt/keyrings/mergecraft.gpg] https://jorgen-vikinggod.github.io/MergeCraft stable main" \
   | sudo tee /etc/apt/sources.list.d/mergecraft.list
 sudo apt update
-sudo apt install merge-craft</pre>
+sudo apt install mergecraft</pre>
 <p>Updates then come with the rest of your system.</p>
+<p>Up to version 0.9.5 the package was called <code>merge-craft</code>. If you have it, the next
+<code>sudo apt upgrade</code> installs <code>mergecraft</code> in its place; afterwards
+<code>sudo apt remove merge-craft</code> clears away the empty package that did it.</p>
 <p><a href="https://github.com/Jorgen-VikingGod/MergeCraft">Project page</a></p>
 HTML
 touch .nojekyll

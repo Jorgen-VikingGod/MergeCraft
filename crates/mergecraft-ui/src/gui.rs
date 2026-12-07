@@ -107,6 +107,8 @@ pub struct Shell {
     /// Messages handled so far that may change the menus (`Message::may_change_menus`): the
     /// app's state changes only with a message.
     handled: u64,
+    /// New releases: the check, its dialogs and the update (`updates.rs`).
+    updates: crate::updates::Updates,
 }
 
 struct Shot {
@@ -178,6 +180,18 @@ impl Shell {
         let dialogs = craft_dialogs::Dialogs::new(craft_dialogs::Wake::new(move || {
             ctx.request_repaint();
         }));
+        let control = crate::control::Control::start(&cc.egui_ctx);
+        let bench = crate::bench::Bench::from_env();
+        let shot = std::env::var_os("MERGECRAFT_SHOT").map(|file| Shot {
+            file: file.into(),
+            frames: 0,
+            asked: false,
+            rebase_plan: shot_rebase_plan(),
+        });
+        // A build from source, a picture, a benchmark or a scripted run never asks GitHub by
+        // itself; Help › Check for updates… still does.
+        let automatic =
+            !cfg!(debug_assertions) && control.is_none() && bench.is_none() && shot.is_none();
         let mut shell = Self {
             app,
             runtime,
@@ -194,16 +208,12 @@ impl Shell {
             },
             next_fetch_check: std::time::Instant::now(),
             runtime_input: crate::craft::Runtime::default(),
-            control: crate::control::Control::start(&cc.egui_ctx),
-            bench: crate::bench::Bench::from_env(),
+            control,
+            bench,
             frames: 0,
             handled: 0,
-            shot: std::env::var_os("MERGECRAFT_SHOT").map(|file| Shot {
-                file: file.into(),
-                frames: 0,
-                asked: false,
-                rebase_plan: shot_rebase_plan(),
-            }),
+            shot,
+            updates: crate::updates::Updates::new(automatic),
         };
         if system_dark != shell.app.system_dark {
             shell.handle(Message::SystemTheme(system_dark));
@@ -240,6 +250,7 @@ impl Shell {
                 Effect::Copy(text) => self.ctx.copy_text(text),
                 Effect::Quit => self.ctx.send_viewport_cmd(ViewportCommand::Close),
                 Effect::Ask(pick) => self.dialogs.ask(pick.dialog(), pick),
+                Effect::CheckForUpdates => self.updates.check_now(),
                 Effect::Window(action) => {
                     let (maximized, fullscreen) = (self.app.maximized, self.app.fullscreen);
                     self.ctx.send_viewport_cmd(match action {
@@ -464,6 +475,11 @@ impl Shell {
             "discards" => Message::OpenDiscards,
             "lfs" => Message::OpenLfsLocks,
             "about" => Message::OpenAbout,
+            // The prompt for a made-up newer release.
+            "update" => {
+                self.updates.preview("99.0.0");
+                Message::Tick
+            }
             "palette" => Message::Palette(true),
             "clone" => Message::Action(crate::actions::Action::Clone),
             // MERGECRAFT_SHOT_REBASE_BASE=<sha> rebases onto that commit instead of the root.
@@ -524,6 +540,7 @@ impl eframe::App for Shell {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         window::save();
+        self.updates.exit();
     }
 
     /// While taking a picture (`MERGECRAFT_SHOT`), the mouse is left out: wherever it happens to
@@ -598,11 +615,18 @@ impl eframe::App for Shell {
             cancelled = intents.take(craft_ui::runtime::keys::Intent::Cancel);
             cancelled
         });
-        if cancelled && !escape_closes_dropdown(&ctx, dropdown) {
+        // The update's dialogs take their own Escape.
+        if cancelled && !escape_closes_dropdown(&ctx, dropdown) && !self.updates.is_open() {
             self.handle(Message::Key(egui::Key::Escape, modifiers));
         }
         if busy {
             ctx.request_repaint();
+        }
+        // The update's dialogs, over the window. An update waits while git is at work.
+        let can_start = self.app.busy.is_none();
+        let check_at_start = self.app.settings.general.check_for_updates;
+        for message in self.updates.show(ui, check_at_start, can_start) {
+            self.handle(message);
         }
         if let Some(control) = &mut self.control {
             control.after_ui(&ctx);

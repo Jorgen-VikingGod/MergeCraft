@@ -151,6 +151,8 @@ pub struct General {
     pub language: String,
     /// The git program to run; empty finds `git` on PATH.
     pub git_program: String,
+    /// Look for a newer release when MergeCraft starts.
+    pub check_for_updates: bool,
 }
 
 impl Default for General {
@@ -158,6 +160,7 @@ impl Default for General {
         Self {
             language: crate::i18n::AUTO.to_owned(),
             git_program: String::new(),
+            check_for_updates: true,
         }
     }
 }
