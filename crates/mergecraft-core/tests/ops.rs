@@ -3010,6 +3010,79 @@ async fn stashes_sit_above_the_commit_they_were_made_on() {
     assert_eq!(subjects(&dated.commits), ["third", "second", "first"]);
 }
 
+/// A commit with a date of its own, to put a history's dates out of order.
+fn commit_dated(f: &Fixture, name: &str, message: &str, unix: i64) {
+    f.write(name, message);
+    f.git(&["add", "--", name]);
+    let date = format!("@{unix} +0000");
+    let output = std::process::Command::new("git")
+        .current_dir(&f.path)
+        .args(["commit", "-q", "-m", message])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn the_history_is_read_in_plain_order_only_where_that_keeps_parents_below() {
+    let f = Fixture::empty();
+    commit_dated(&f, "a.txt", "a", 1_000);
+    commit_dated(&f, "b.txt", "b", 3_000);
+    f.git(&["switch", "-q", "-c", "side", "HEAD~1"]);
+    commit_dated(&f, "c.txt", "c", 2_000);
+    // Dated before its parent: git's plain order lists "a" before "c".
+    commit_dated(&f, "d.txt", "d", 500);
+    let by_date = LogOptions {
+        date_order: true,
+        ..LogOptions::default()
+    };
+    let page = queries::log_filtered(&f.repo, 100, true, None, &LogFilter::default(), &by_date)
+        .await
+        .unwrap();
+    assert_eq!(page.commits.len(), 4);
+    assert!(
+        queries::plain_order_holds(&page.commits),
+        "read again in date order: {:?}",
+        subjects(&page.commits)
+    );
+    assert!(!page.provisional, "date order was asked for, and given");
+
+    // Without a commit-graph file, the default order may come in plain order first.
+    let g = Fixture::with_history();
+    let quick = LogOptions {
+        quick_first: true,
+        ..LogOptions::default()
+    };
+    let read = |options: LogOptions| {
+        let repo = g.repo.clone();
+        async move {
+            queries::log_filtered(&repo, 100, true, None, &LogFilter::default(), &options)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(!queries::has_commit_graph(&g.repo).await.unwrap());
+    let first = read(quick.clone()).await;
+    assert!(
+        first.provisional,
+        "plain order while there's no commit-graph"
+    );
+    assert!(
+        !read(LogOptions::default()).await.provisional,
+        "only when asked to"
+    );
+    assert!(ops::ensure_commit_graph(&g.repo).await.unwrap());
+    let again = read(quick).await;
+    assert!(!again.provisional, "the order asked for once it has one");
+    assert_eq!(subjects(&again.commits), subjects(&first.commits));
+}
+
 #[tokio::test]
 async fn each_commit_says_how_much_it_changed() {
     let f = Fixture::with_history();

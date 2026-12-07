@@ -32,6 +32,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-core/src/store.rs`, `repos.rs`, `paths.rs` | Recent repositories and `config_dir()`; opening repositories; path handling |
 | `crates/mergecraft-core/tests/ops.rs` | Operations against real git in throwaway repositories |
 | `crates/mergecraft-core/examples/refresh_bench.rs` | Times a refresh (status, refs and log) and counts the git processes it starts |
+| `crates/mergecraft-ui/src/bench.rs` | The benchmark probe (`MERGECRAFT_BENCH`): launch marks, time to the first drawn history, scroll frame times |
 | `crates/mergecraft-ui/src/app.rs` | `App`, `Message`, and `App::update`, where all state changes happen |
 | `crates/mergecraft-ui/src/craft.rs` | The craft-ui runtime on the window: `install()`, the `FrameInput` of each frame (scale, light or dark, accent), the menu bar as commands and back to `Message`s |
 | `crates/mergecraft-ui/src/control.rs` | The control server for scripts and tests (craft-automation), off unless `MERGECRAFT_CONTROL_PORT` is set; MergeCraft's methods |
@@ -214,6 +215,13 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
   `MAX_JOBS` quick git calls run at once (`MERGECRAFT_GIT_JOBS=<n>` changes it). Calls with progress or
   marked `Options::slow()` (external tools, `--tool-help`) don't count. `a_refresh_starts_few_git_processes`
   guards the number of processes. `MERGECRAFT_TRACE=1` (or a file path) logs every git call with its time.
+- `MERGECRAFT_BENCH=<file>` turns on a benchmark probe (`bench.rs`): it appends `mark <step> <unix ms> cpu=<ticks>`
+  lines during the launch and `ready <unix ms>` on the first frame that draws the history, so a runner that noted when
+  it started the app gets the launch time. `MERGECRAFT_BENCH_SCROLL=<frames>` then scrolls the history with one wheel
+  event a frame, vsync off, and writes `scroll frames=… mean=… p50=… p95=… max=…` (CPU ms per frame), `ui mean=… p95=…`
+  and `interval mean=…` between `mark scroll-start` and `mark scroll-end`. The app stays open for the runner to measure
+  its memory and close it. Launch it with `MERGECRAFT_CONFIG_DIR` set, and compare builds on one machine and repository.
+  On Wayland the compositor still paces OpenGL frames, so compare CPU per frame rather than the interval.
 - On Windows git runs the real `mingw64\bin\git.exe` with the environment the launcher would set up
   (`runner::resolve`), and the window draws with wgpu; `MERGECRAFT_RENDERER=glow` asks for OpenGL instead.
 - The watcher reports what changed (`git`, `index`, `worktree`) and leaves out ignored files. Only a `git`

@@ -432,6 +432,7 @@ fn list(ui: &mut Ui, cx: &Cx, tab: &RepoTab, graph: GraphColumn) {
         }
     });
     super::widgets::scroll_shadows(ui, cx.look(), &output);
+    crate::bench::note_list(ui.ctx(), output.inner_rect);
     if graph.scrolls() {
         graph_scrollbar(ui, cx, tab, graph, output.inner_rect);
     }

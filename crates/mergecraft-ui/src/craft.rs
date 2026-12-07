@@ -24,7 +24,7 @@ use craft_ui::runtime::{InstallError, InstallSpec};
 use craft_window::policy::Decision;
 use craft_window::system::SystemWindows;
 
-use craft_theme::{ColorToken, Pins, Rgba, ThemeDef, ThemeId};
+use craft_theme::{AppSizes, ColorToken, Pins, Rgba, ThemeDef, ThemeId};
 use craft_ui::list::CommandHighlight;
 
 use crate::app::{App, Message};
@@ -63,11 +63,54 @@ pub struct Runtime {
     catalog: Option<(u64, AppCatalog)>,
     /// The theme the runtime draws with, for light (`false`) or dark (`true`).
     theme: Option<(bool, Option<Arc<ThemeDef>>)>,
+    /// The same sizes every frame: the runtime keeps what it resolves from them while it is
+    /// given the same allocation, and resolving the whole theme again costs more than a frame's
+    /// drawing.
+    sizes: Arc<AppSizes>,
+    /// The app's state the menus were made from last (`Shell`'s count of handled messages):
+    /// nothing else changes them, so they are made again only after a message.
+    menus_of: Option<u64>,
 }
 
 impl Runtime {
     /// The input for the coming frame, after the app's menus and look were brought up to date.
-    pub fn frame_input(&mut self, app: &mut App) -> FrameInput {
+    /// `revision` changes whenever the app has handled a message.
+    pub fn frame_input(&mut self, app: &mut App, revision: u64) -> FrameInput {
+        if self.menus_of != Some(revision) {
+            self.menus_of = Some(revision);
+            self.update_menus(app);
+        }
+        let mut commands = CommandInput::new().states(&self.states);
+        if let Some((_, catalog)) = &self.catalog {
+            commands = commands.catalog(catalog.clone());
+        }
+        let look = &app.look;
+        if self
+            .theme
+            .as_ref()
+            .is_none_or(|(dark, _)| *dark != look.dark)
+        {
+            self.theme = Some((look.dark, theme(look).map(Arc::new)));
+        }
+        let mut root = RootEnv::new()
+            .scale(Scale::new(app.settings.appearance.zoom))
+            .mode(if look.dark {
+                craft_theme::ModeChoice::Dark
+            } else {
+                craft_theme::ModeChoice::Light
+            })
+            .accent(Some(rgba(look.c.accent)));
+        root.sizes = Arc::clone(&self.sizes);
+        if let Some((_, Some(def))) = &self.theme {
+            root = root.library_theme(def.clone());
+        }
+        // The row under the pointer shows the hover fill, as in MergeCraft's context menus.
+        root.values.set(CommandHighlight::Hover);
+        FrameInput::new(root).commands(commands)
+    }
+
+    /// The menu bar, its commands and their states, from the app as it is now.
+    fn update_menus(&mut self, app: &mut App) {
         let menus = app.bar_menus();
         let bar = laid_out(&menus);
         if self.bar.as_ref() != Some(&bar) {
@@ -98,32 +141,6 @@ impl Runtime {
                 Err(error) => eprintln!("The menu's commands couldn't be listed: {error}"),
             }
         }
-        let mut commands = CommandInput::new().states(&self.states);
-        if let Some((_, catalog)) = &self.catalog {
-            commands = commands.catalog(catalog.clone());
-        }
-        let look = &app.look;
-        if self
-            .theme
-            .as_ref()
-            .is_none_or(|(dark, _)| *dark != look.dark)
-        {
-            self.theme = Some((look.dark, theme(look).map(Arc::new)));
-        }
-        let mut root = RootEnv::new()
-            .scale(Scale::new(app.settings.appearance.zoom))
-            .mode(if look.dark {
-                craft_theme::ModeChoice::Dark
-            } else {
-                craft_theme::ModeChoice::Light
-            })
-            .accent(Some(rgba(look.c.accent)));
-        if let Some((_, Some(def))) = &self.theme {
-            root = root.library_theme(def.clone());
-        }
-        // The row under the pointer shows the hover fill, as in MergeCraft's context menus.
-        root.values.set(CommandHighlight::Hover);
-        FrameInput::new(root).commands(commands)
     }
 
     /// The messages of the menu entries chosen since the last frame.
