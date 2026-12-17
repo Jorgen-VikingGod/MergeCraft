@@ -472,13 +472,19 @@ pub async fn operation_state(repo: &str) -> Result<Option<Operation>> {
     Ok(None)
 }
 
-/// Refs left out of "all branches": the stash, and MergeCraft's own backups (also those from
-/// before the rename, under `refs/gitcraft/`).
-const HIDDEN_REFS: [&str; 3] = [
-    "--exclude=refs/stash",
-    "--exclude=refs/mergecraft/*",
-    "--exclude=refs/gitcraft/*",
-];
+/// What "all branches" walks: local branches, remote branches, tags and HEAD. Other refs stay
+/// out: the stash, MergeCraft's backups, and what other tools park under `refs/` (`git
+/// maintenance` prefetch, jj, agent checkpoints, fetched pull requests, notes). `excludes`
+/// (`--exclude=<full ref>`) are repeated, since git clears them at each `--glob`.
+fn refs_in_view(excludes: &[String]) -> Vec<String> {
+    let mut args = Vec::new();
+    for glob in ["refs/heads/*", "refs/remotes/*", "refs/tags/*"] {
+        args.extend(excludes.iter().cloned());
+        args.push(format!("--glob={glob}"));
+    }
+    args.push("HEAD".to_owned());
+    args
+}
 
 /// Backups of discarded changes, newest first.
 pub async fn discard_backups(repo: &str) -> Result<Vec<DiscardBackup>> {
@@ -541,6 +547,7 @@ pub async fn log_filtered(
         .filter(|name| existing.contains(name))
         .map(|name| format!("--exclude={name}"))
         .collect();
+    let in_view = refs_in_view(&excludes);
     // The labels follow the refs in view: a hidden branch whose commits other branches still
     // reach loses its label, and soloed branches show only theirs (and the tags).
     let decorations: Vec<String> = if !all_refs || reference.is_some() {
@@ -602,9 +609,7 @@ pub async fn log_filtered(
             args.push(check_ref(name)?);
         }
     } else if all_refs {
-        args.extend(excludes.iter().map(String::as_str));
-        args.extend(HIDDEN_REFS);
-        args.push("--all");
+        args.extend(in_view.iter().map(String::as_str));
     }
     args.push("--");
     if !path.is_empty() {
@@ -1469,9 +1474,9 @@ pub async fn search(repo: &str, query: &str, mode: &str, limit: usize) -> Result
         return Ok(parsers::parse_log(&result.out()));
     }
     let max_count = format!("--max-count={limit}");
+    let in_view = refs_in_view(&[]);
     let mut args = vec!["log", "--decorate=full", LOG_FORMAT, &max_count];
-    args.extend(HIDDEN_REFS);
-    args.push("--all");
+    args.extend(in_view.iter().map(String::as_str));
     let filter;
     match mode {
         "author" => {

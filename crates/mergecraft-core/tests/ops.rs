@@ -2871,6 +2871,27 @@ async fn history_is_filtered_by_author_path_and_changed_text() {
 }
 
 #[tokio::test]
+async fn refs_of_other_tools_stay_out_of_all_branches() {
+    let f = Fixture::with_history();
+    // Commits on no branch that other tools keep alive with their own refs: agent checkpoints,
+    // jj's kept commits, `git maintenance` prefetch.
+    for (name, subject) in [
+        ("refs/t3/checkpoints/abc/ordinal/0", "checkpoint"),
+        ("refs/jj/keep/abc", "kept by jj"),
+        ("refs/prefetch/remotes/origin/main", "prefetched"),
+    ] {
+        let commit = f.git(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", subject]);
+        f.git(&["update-ref", name, commit.trim()]);
+    }
+    let page = queries::log(&f.repo, 100, true, None).await.unwrap();
+    assert_eq!(subjects(&page.commits), ["second", "first"]);
+    let found = queries::search(&f.repo, "checkpoint", "message", 100)
+        .await
+        .unwrap();
+    assert!(found.is_empty());
+}
+
+#[tokio::test]
 async fn branches_are_hidden_from_the_graph_or_shown_alone() {
     let f = Fixture::with_history();
     f.git(&["switch", "-q", "-c", "topic", "HEAD~1"]);
