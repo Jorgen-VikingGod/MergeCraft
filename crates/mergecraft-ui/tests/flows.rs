@@ -15,6 +15,7 @@ use mergecraft_ui::App;
 use mergecraft_ui::actions::{Action, MenuRequest, RefTarget, commit_menu_items};
 use mergecraft_ui::app::{Area, CommitOption, Message, Overlay, ToastKind, View};
 use mergecraft_ui::command::Command;
+use mergecraft_ui::form::Preview;
 use mergecraft_ui::logic::Choice;
 use mergecraft_ui::menu::MenuItem;
 use mergecraft_ui::theme::Look;
@@ -570,7 +571,16 @@ async fn discarding_a_hunk_asks_first() {
         "changed\n",
         "nothing happens before the answer"
     );
-    assert!(app.form.is_some());
+    let form = app.form.as_ref().expect("asks");
+    assert_eq!(
+        form.preview,
+        Some(Preview::Lines(vec![
+            ('+', "one".into()),
+            ('-', "changed".into())
+        ])),
+        "shows what comes back and what goes"
+    );
+    assert!(Screen::new().show(&app).has("changed"));
     drive(&mut app, Message::FormCancel).await;
     assert_eq!(
         std::fs::read_to_string(f.path.join("a.txt")).unwrap(),
@@ -593,6 +603,20 @@ async fn discarded_changes_can_be_recovered() {
     let mut app = opened(&f, false).await;
     let paths = vec!["a.txt".to_owned(), "new.txt".to_owned()];
     drive(&mut app, Message::Action(Action::Discard(paths))).await;
+    let form = app.form.as_ref().expect("asks");
+    assert_eq!(
+        form.preview,
+        Some(Preview::Files(vec![
+            ("M".into(), "a.txt".into()),
+            ("?".into(), "new.txt".into())
+        ]))
+    );
+    assert!(
+        form.message
+            .as_deref()
+            .is_some_and(|message| message.contains("Untracked files are deleted")),
+        "warns that the new file goes"
+    );
     drive(&mut app, Message::FormSubmit).await;
     assert_eq!(f.read("a.txt"), "one\n");
     assert!(!f.path.join("new.txt").exists());

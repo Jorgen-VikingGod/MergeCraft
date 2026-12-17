@@ -522,6 +522,21 @@ pub fn next_change(tops: &[f32], offset: f32, forward: bool) -> Option<f32> {
     }
 }
 
+/// What discarding lines of a hunk does to the file: its added lines (`+`) are taken out
+/// (`-`), its removed ones put back (`+`). `chosen` is the lines picked, `None` for all.
+pub fn discard_preview(lines: &[DiffLine], chosen: Option<&[usize]>) -> Vec<(char, String)> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| chosen.is_none_or(|chosen| chosen.contains(index)))
+        .filter_map(|(_, line)| match line.t {
+            '+' => Some(('-', line.text.clone())),
+            '-' => Some(('+', line.text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Pairs removed and added runs; context lines appear on both sides.
 /// Items are line indices within a hunk.
 pub fn to_split(tags: &[char]) -> Vec<(Option<usize>, Option<usize>)> {
@@ -1674,6 +1689,37 @@ pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_discard_takes_out_added_lines_and_puts_back_removed_ones() {
+        use mergecraft_core::model::DiffLine;
+        let line = |t, text: &str| DiffLine {
+            t,
+            text: text.into(),
+            old: None,
+            new: None,
+            raw: None,
+        };
+        let lines = [
+            line(' ', "same"),
+            line('-', "old"),
+            line('+', "new"),
+            line('+', "more"),
+        ];
+        assert_eq!(
+            super::discard_preview(&lines, None),
+            [
+                ('+', "old".into()),
+                ('-', "new".into()),
+                ('-', "more".into())
+            ]
+        );
+        assert_eq!(
+            super::discard_preview(&lines, Some(&[0, 3])),
+            [('-', "more".into())],
+            "only the picked lines, and never context"
+        );
+    }
+
     #[test]
     fn changed_words_are_marked_in_both_lines() {
         use mergecraft_core::model::DiffLine;

@@ -100,7 +100,8 @@ Craft apps.
   just a hunk or some lines), browse, rename, apply, pop, drop, take a single file back, or turn one into
   a branch that starts where the stash was made.
 - **Discarded changes are kept** for 30 days (*Repository › Recover discarded changes*), and can be put
-  back without overwriting what changed since.
+  back without overwriting what changed since. Before a discard, its question lists the files, or the
+  lines that go and come back.
 - **Patches**: save a commit, the commits from one up to HEAD, or the local changes as a patch; apply a
   patch or a mailbox (`git am`).
 - **.gitignore** from the changes list, clean untracked files (with a preview), check out a file as it was

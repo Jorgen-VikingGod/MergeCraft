@@ -16,7 +16,7 @@ use mergecraft_core::{Error, ops, queries, repos, undo};
 
 use crate::actions::{Action, MenuRequest};
 use crate::command::Command;
-use crate::form::{FieldKind, Form};
+use crate::form::{FieldKind, Form, Preview};
 use crate::highlight::{self, Highlights};
 use crate::i18n::{tr, trf};
 use crate::logic::{self, Choice, Scope, plural, short_sha};
@@ -4779,21 +4779,35 @@ impl App {
             context,
         };
         if mode == "discard" {
+            let preview = tab
+                .changes_pane
+                .diff
+                .as_ref()
+                .and_then(|diff| diff.hunks.get(hunk))
+                .map(|found| {
+                    let chosen = tab.changes_pane.selected_in(hunk);
+                    let chosen = (!chosen.is_empty()).then_some(chosen.as_slice());
+                    logic::discard_preview(&found.lines, chosen)
+                })
+                .unwrap_or_default();
             let what = if count > 0 {
                 trf("{lines} selected", &[("lines", &plural(count, "line"))])
             } else {
                 tr("this hunk").to_owned()
             };
-            self.form = Some(Form::confirm(
-                "Discard changes",
-                &trf(
-                    "Discard {what}? A backup is kept: Repository › Recover discarded changes.",
-                    &[("what", &what)],
-                ),
-                "Discard",
-                true,
-                Message::Run(command),
-            ));
+            self.form = Some(
+                Form::confirm(
+                    "Discard changes",
+                    &trf(
+                        "Discard {what}? A backup is kept: Repository › Recover discarded changes.",
+                        &[("what", &what)],
+                    ),
+                    "Discard",
+                    true,
+                    Message::Run(command),
+                )
+                .preview(Preview::Lines(preview)),
+            );
             return Task::none();
         }
         Task::done(Message::Run(command))
