@@ -386,8 +386,6 @@ pub fn split_upstream(
 
 // ------------------------------------------------------------- side by side
 
-/// Pairs removed and added runs; context lines appear on both sides.
-/// Items are line indices within a hunk.
 /// Byte ranges of a line.
 type Spans = Vec<std::ops::Range<usize>>;
 
@@ -510,6 +508,22 @@ pub fn word_marks(lines: &[DiffLine]) -> BTreeMap<usize, Vec<std::ops::Range<usi
     marks
 }
 
+/// Rows of context kept above a change the diff jumps to.
+const CHANGE_LEAD: f32 = 60.0;
+
+/// Where to scroll a diff for its next change (`forward`) or the one before, given where its
+/// changes start and where it is scrolled to now; `None` when there is none that way.
+pub fn next_change(tops: &[f32], offset: f32, forward: bool) -> Option<f32> {
+    let targets = tops.iter().map(|top| (top - CHANGE_LEAD).max(0.0));
+    if forward {
+        targets.filter(|to| *to > offset + 1.0).reduce(f32::min)
+    } else {
+        targets.filter(|to| *to < offset - 1.0).reduce(f32::max)
+    }
+}
+
+/// Pairs removed and added runs; context lines appear on both sides.
+/// Items are line indices within a hunk.
 pub fn to_split(tags: &[char]) -> Vec<(Option<usize>, Option<usize>)> {
     let mut rows = Vec::new();
     let (mut removed, mut added) = (Vec::new(), Vec::new());
@@ -591,7 +605,7 @@ pub fn build_result(chunks: &[ConflictChunk], choices: &[Option<Choice>]) -> Str
 /// The commands keys can be given to: (id, English label, default keys). Keys are written as
 /// craft-keymap chords, where `Cmd` is Ctrl outside macOS. The arrow keys, Escape and the
 /// rebase editor's letters are fixed and not listed.
-pub const SHORTCUTS: [(&str, &str, &[&str]); 19] = [
+pub const SHORTCUTS: [(&str, &str, &[&str]); 21] = [
     ("view.history", "All commits", &["Cmd+1"]),
     ("view.changes", "Local changes", &["Cmd+2"]),
     ("edit.undo", "Undo the last operation", &["Cmd+Z"]),
@@ -621,6 +635,8 @@ pub const SHORTCUTS: [(&str, &str, &[&str]); 19] = [
     ("zoom.reset", "Actual size", &["Cmd+0"]),
     ("window.fullscreen", "Full screen", &["F11"]),
     ("palette", "Find a command", &["Cmd+Shift+P", "F1"]),
+    ("diff.next", "Next change", &["F7"]),
+    ("diff.previous", "Previous change", &["Shift+F7"]),
     (
         "repo.terminal",
         "Open a terminal in the repository",
@@ -1705,6 +1721,20 @@ mod tests {
         let marks = super::word_marks(&lines);
         assert!(marks[&0].is_empty(), "nothing was taken out");
         assert_eq!(&lines[1].text[marks[&1][0].clone()], "d, ");
+    }
+
+    #[test]
+    fn next_change_moves_from_change_to_change() {
+        use super::next_change;
+        let tops = [0.0, 200.0, 500.0];
+        assert_eq!(next_change(&tops, 0.0, true), Some(140.0));
+        assert_eq!(next_change(&tops, 140.0, true), Some(440.0));
+        assert_eq!(next_change(&tops, 440.0, true), None, "the last one");
+        assert_eq!(next_change(&tops, 440.0, false), Some(140.0));
+        assert_eq!(next_change(&tops, 140.0, false), Some(0.0));
+        assert_eq!(next_change(&tops, 0.0, false), None, "the first one");
+        assert_eq!(next_change(&tops, 300.0, false), Some(140.0), "between two");
+        assert_eq!(next_change(&[], 0.0, true), None);
     }
 
     #[test]

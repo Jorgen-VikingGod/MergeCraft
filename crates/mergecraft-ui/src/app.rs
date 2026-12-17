@@ -28,6 +28,8 @@ use crate::theme::Look;
 /// Height of one commit row; lists are virtualised on this.
 pub const ROW_HEIGHT: f32 = 26.0;
 pub const DIFF_ROW_HEIGHT: f32 = 20.0;
+/// A hunk's header row in a diff.
+pub const DIFF_HUNK_HEIGHT: f32 = 33.0;
 pub const BLAME_ROW_HEIGHT: f32 = 20.0;
 pub const REBASE_ROW_HEIGHT: f32 = 36.0;
 const SEARCH_LIMIT: usize = 500;
@@ -208,6 +210,35 @@ impl DiffPane {
                     .extend((0..hunk.lines.len()).map(|line| DiffRow::Line(index, line)));
             }
         }
+    }
+
+    /// Where each change starts: the top of each row that changes a line and follows one that
+    /// doesn't, as the diff view lays the rows out.
+    pub fn change_tops(&self) -> Vec<f32> {
+        let Some(diff) = &self.diff else {
+            return Vec::new();
+        };
+        let changed = |hunk: usize, line: Option<usize>| {
+            line.and_then(|line| diff.hunks.get(hunk)?.lines.get(line))
+                .is_some_and(|line| matches!(line.t, '+' | '-'))
+        };
+        let mut tops = Vec::new();
+        let (mut top, mut before) = (0.0, false);
+        for row in &self.rows {
+            let (height, now) = match *row {
+                DiffRow::Hunk(_) => (DIFF_HUNK_HEIGHT, false),
+                DiffRow::Line(hunk, line) => (DIFF_ROW_HEIGHT, changed(hunk, Some(line))),
+                DiffRow::Split(hunk, left, right) => {
+                    (DIFF_ROW_HEIGHT, changed(hunk, left) || changed(hunk, right))
+                }
+            };
+            if now && !before {
+                tops.push(top);
+            }
+            before = now;
+            top += height;
+        }
+        tops
     }
 
     pub fn selected_in(&self, hunk: usize) -> Vec<usize> {
@@ -1419,6 +1450,8 @@ pub enum Message {
     /// The system draws the title bar from the next start on, or no longer does.
     ToggleSystemTitleBar,
     SetSplit(bool),
+    /// Scrolls the diff in view to its next change (`true`) or the one before.
+    NextChange(bool),
     /// Show the file lists as folders (true) or as paths.
     SetFileTree(bool),
     /// Open or close a folder of a file list shown as a tree.
@@ -3319,6 +3352,22 @@ impl App {
                     let key = (listing, path);
                     if !tab.closed_folders.remove(&key) {
                         tab.closed_folders.insert(key);
+                    }
+                }
+                Task::none()
+            }
+            Message::NextChange(forward) => {
+                let pane = match &self.overlay {
+                    Some(Overlay::FileHistory { pane, .. }) => Some(&**pane),
+                    _ => self.current().map(|tab| match tab.view {
+                        View::Changes => &tab.changes_pane,
+                        View::History | View::Stash => &tab.commit_pane,
+                    }),
+                };
+                if let Some(pane) = pane {
+                    let tops = pane.change_tops();
+                    if let Some(to) = logic::next_change(&tops, pane.offset, forward) {
+                        pane.scroll_to.set(Some(to));
                     }
                 }
                 Task::none()
@@ -5689,6 +5738,8 @@ impl App {
             "zoom.reset" => Message::Zoom(0.0),
             "window.fullscreen" => Message::Window(WindowAction::ToggleFullscreen),
             "palette" => Message::Palette(true),
+            "diff.next" => Message::NextChange(true),
+            "diff.previous" => Message::NextChange(false),
             "repo.terminal" => Message::OpenTerminal(self.current()?.path.clone()),
             // Without an editor, the key does what its menu entry offers: choosing one.
             "repo.editor"

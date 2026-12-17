@@ -1166,3 +1166,6 @@ Lines can't be staged or discarded one by one while changes are left out.	Solang
 Line staging is disabled while the diff leaves whitespace or blank lines out.	Zeilenweises Vormerken ist aus, solange der Diff Leerraum oder Leerzeilen auslässt.	L’indexation par ligne est désactivée tant que le diff masque des espaces ou des lignes vides.	Preparar líneas está desactivado mientras el diff omita espacios o líneas en blanco.
 Reverting lines is disabled while the diff leaves whitespace or blank lines out.	Zeilen zurücknehmen ist deaktiviert, solange der Diff Leerraum oder Leerzeilen auslässt.	L’annulation de lignes est désactivée tant que le diff masque des espaces ou des lignes vides.	Revertir líneas está desactivado mientras el diff omita espacios o líneas en blanco.
 Highlight the words that changed in a line	Geänderte Wörter in einer Zeile hervorheben	Mettre en évidence les mots modifiés dans une ligne	Resaltar las palabras que cambiaron en una línea
+Next change	Nächste Änderung	Modification suivante	Cambio siguiente
+Previous change	Vorherige Änderung	Modification précédente	Cambio anterior
+{command} ({key})	{command} ({key})	{command} ({key})	{command} ({key})

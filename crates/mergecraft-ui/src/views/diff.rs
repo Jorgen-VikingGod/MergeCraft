@@ -14,7 +14,7 @@ use super::widgets::{
     split_x, text, warning,
 };
 use super::{Cx, icon};
-use crate::app::{DIFF_ROW_HEIGHT, DiffPane, DiffRow, Message, PaneKey};
+use crate::app::{DIFF_HUNK_HEIGHT, DIFF_ROW_HEIGHT, DiffPane, DiffRow, Message, PaneKey};
 use crate::i18n::{tr, trf};
 use crate::logic::plural;
 use crate::theme::{CODE_SIZE, Look};
@@ -24,7 +24,6 @@ const SIGN_WIDTH: f32 = 14.0;
 const SPLIT_BAR: f32 = 3.0;
 const TEXT_MARGIN: f32 = 12.0;
 const OVERSCAN: usize = 6;
-const HUNK_HEIGHT: f32 = 33.0;
 const TAB_WIDTH: usize = 4;
 
 /// Columns a line takes up: tabs are wider, and so are East Asian characters.
@@ -43,7 +42,7 @@ fn columns(line: &str) -> usize {
 
 fn row_height(row: &DiffRow) -> f32 {
     match row {
-        DiffRow::Hunk(_) => HUNK_HEIGHT,
+        DiffRow::Hunk(_) => DIFF_HUNK_HEIGHT,
         DiffRow::Line(..) | DiffRow::Split(..) => DIFF_ROW_HEIGHT,
     }
 }
@@ -459,7 +458,7 @@ pub fn view(
     bar(ui, 35.0, c.panel, 12.0, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         icon::icon(ui, "file", 14.0, c.text_muted);
-        let reserve = if actions.is_some() { 420.0 } else { 220.0 };
+        let reserve = if actions.is_some() { 472.0 } else { 272.0 };
         ui.scope(|ui| {
             ui.set_max_width((available_width - reserve).max(80.0));
             text(ui, title, 13.0, c.text);
@@ -471,6 +470,29 @@ pub fn view(
             if let Some(chosen) = segmented(ui, look, ["Unified", "Split"], usize::from(split)) {
                 cx.send(Message::SetSplit(chosen == 1));
             }
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (forward, name, id, tip) in [
+                (true, "arrow-down", "diff.next", "Next change"),
+                (false, "arrow-up", "diff.previous", "Previous change"),
+            ] {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                super::widgets::icon_in(ui, look, &response, rect, name, 14.0, true);
+                let tip = match cx.app.shortcut(id) {
+                    Some(chord) => trf(
+                        "{command} ({key})",
+                        &[
+                            ("command", tr(tip)),
+                            ("key", &chord.display(craft_keymap::Platform::current())),
+                        ],
+                    ),
+                    None => tr(tip).to_owned(),
+                };
+                if response.on_hover_text(tip).clicked() {
+                    cx.send(Message::NextChange(forward));
+                }
+            }
+            ui.spacing_mut().item_spacing.x = 4.0;
             if let Some(actions) = actions {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 actions(ui);

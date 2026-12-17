@@ -1375,6 +1375,35 @@ async fn the_words_that_changed_in_a_line_are_marked() {
 }
 
 #[tokio::test]
+async fn f7_moves_through_the_changes_of_a_diff() {
+    let f = empty_fixture();
+    let lines: Vec<String> = (1..=60).map(|n| n.to_string()).collect();
+    f.commit("a.txt", &(lines.join("\n") + "\n"), "first");
+    let mut changed = lines.clone();
+    changed[4] = "five".into();
+    changed[49] = "fifty".into();
+    f.write("a.txt", &(changed.join("\n") + "\n"));
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    let tops = app.current().unwrap().changes_pane.change_tops();
+    assert_eq!(tops.len(), 2, "two changes: {tops:?}");
+    let target = |app: &App| app.current().unwrap().changes_pane.scroll_to.take();
+
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::NONE)).await;
+    let first = target(&app).expect("scrolls to the first change");
+    assert!(first <= tops[0]);
+    app.tabs[app.active].changes_pane.offset = first;
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::NONE)).await;
+    let second = target(&app).expect("and on to the second");
+    assert!(second > first && second <= tops[1]);
+    app.tabs[app.active].changes_pane.offset = second;
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::NONE)).await;
+    assert_eq!(target(&app), None, "no third change");
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::SHIFT)).await;
+    assert_eq!(target(&app), Some(first), "Shift+F7 goes back");
+}
+
+#[tokio::test]
 async fn pull_and_rebase_remember_the_last_choice() {
     let f = fixture();
     let remote = f.root.join("remote.git");

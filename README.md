@@ -307,6 +307,7 @@ in `config.toml` and shown in the menus.
 | Ctrl/⌘ + + / − / 0 | Zoom |
 | F5 or Ctrl/⌘ + R | Refresh repository |
 | F11 | Full screen |
+| F7 / Shift + F7 | Next / previous change in the diff (also the ↓ ↑ arrows above it) |
 | F1 or Ctrl/⌘ + Shift + P | Find a command (command palette) |
 | Ctrl/⌘ + Shift + T | Open a terminal in the repository |
 | Ctrl/⌘ + Shift + E | Open the repository in the editor |
