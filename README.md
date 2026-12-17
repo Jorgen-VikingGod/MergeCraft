@@ -140,6 +140,8 @@ Craft apps.
 - **Merge, rebase (with optional autostash), cherry-pick, revert and reset** (soft, mixed, keep, hard)
   from the menus of commits, branches and tags. A banner with Continue / Skip / Abort shows while an
   operation is in progress, and a built-in **conflict resolver** picks ours, theirs or both per conflict.
+  Its choices and hand edits can be undone and redone (Ctrl/⌘ + Z), and *Next unresolved* goes to the
+  next conflict still without a choice.
 - **Conflict check**: the merge and rebase dialogs say beforehand which files would conflict (git 2.38+).
 - **Interactive rebase editor**: each commit's action from a dropdown (pick, reword, edit, squash, fixup,
   drop) or its key, drag or the arrows to reorder, the highlighted commit's author, message and files

@@ -367,7 +367,7 @@ impl Shell {
     fn take_shot(&mut self, ctx: &egui::Context) {
         let Some(shot) = &mut self.shot else { return };
         shot.frames += 1;
-        // MERGECRAFT_SHOT_OPEN=menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|discard-hunk|settings:<page> also opens that, to see how it looks.
+        // MERGECRAFT_SHOT_OPEN=menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|discard-hunk|conflict:<path>|settings:<page> also opens that, to see how it looks.
         // A list (`changes,discard-hunk`) opens one after the other, 20 frames apart.
         let steps: Vec<String> = std::env::var("MERGECRAFT_SHOT_OPEN")
             .map(|what| what.split(',').map(str::to_owned).collect())
@@ -449,7 +449,7 @@ impl Shell {
     }
 
     /// What `MERGECRAFT_SHOT_OPEN` (and the control server's `ui.open`) opens:
-    /// menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|discard-hunk|settings:<page>.
+    /// menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|discard-hunk|conflict:<path>|settings:<page>.
     fn open_message(&mut self, what: &str) -> Option<Message> {
         Some(match what {
             "menu" => {
@@ -501,6 +501,10 @@ impl Shell {
             }
             // The first hunk of the file shown in local changes, asked to be discarded.
             "discard-hunk" => Message::HunkAction(0, "discard"),
+            // conflict:<path> opens the resolver on that conflicted file.
+            file if file.starts_with("conflict:") => {
+                Message::OpenConflict(file["conflict:".len()..].to_owned())
+            }
             "delete" => Message::Action(crate::actions::Action::DeleteBranch(
                 "rust-migration".to_owned(),
             )),

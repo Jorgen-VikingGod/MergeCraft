@@ -910,6 +910,58 @@ async fn choosing_a_side_asks_before_replacing_hand_edits() {
 }
 
 #[tokio::test]
+async fn conflict_choices_and_edits_can_be_undone_and_redone() {
+    let f = empty_fixture();
+    conflicting(&f);
+    let mut app = opened(&f, false).await;
+    drive(
+        &mut app,
+        Message::Run(Command::Merge {
+            reference: "other".into(),
+            mode: "default".into(),
+        }),
+    )
+    .await;
+    drive(&mut app, Message::OpenConflict("c.txt".into())).await;
+    let state = |app: &App| {
+        let Some(Overlay::Conflict(state)) = &app.overlay else {
+            panic!("open")
+        };
+        (state.choices.clone(), state.result.clone(), state.edited)
+    };
+    let loaded = state(&app);
+    drive(&mut app, Message::ConflictNext).await;
+    let Some(Overlay::Conflict(open)) = &app.overlay else {
+        panic!("open")
+    };
+    assert_eq!(open.jump, Some(0), "scrolls to the one undecided conflict");
+
+    drive(&mut app, Message::ConflictChoose(0, Choice::Ours)).await;
+    // Typing is one step, however many keys.
+    drive(&mut app, Message::ConflictEdit("ours\nmine".into())).await;
+    drive(&mut app, Message::ConflictEdit("ours\nmine too\n".into())).await;
+    let typed = state(&app);
+    assert!(typed.2);
+    // A choice replaces the typing; undo brings it back, as Ctrl+Z does in the resolver.
+    drive(&mut app, Message::ConflictChoose(0, Choice::Theirs)).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(state(&app).1, "theirs\n");
+    drive(&mut app, Message::Undo).await;
+    assert_eq!(state(&app), typed, "the hand edits are back");
+    drive(&mut app, Message::ConflictStep(true)).await;
+    assert_eq!(state(&app).1, "ours\n");
+    drive(&mut app, Message::ConflictStep(true)).await;
+    assert_eq!(state(&app), loaded);
+    drive(&mut app, Message::Redo).await;
+    assert_eq!(state(&app).0, [Some(Choice::Ours)]);
+    assert_eq!(
+        f.subjects().len(),
+        2,
+        "undo in the resolver never touches the repository"
+    );
+}
+
+#[tokio::test]
 async fn interactive_rebase_with_reword_squash_and_reorder() {
     let f = empty_fixture();
     f.commit("base.txt", "base\n", "base");

@@ -777,6 +777,20 @@ pub struct ConflictState {
     pub choices: Vec<Option<Choice>>,
     pub result: String,
     pub edited: bool,
+    /// Earlier choices and results, for undo and redo.
+    pub history: logic::UndoStack<ConflictSnapshot>,
+    /// The conflict "Next unresolved" went to last.
+    pub cursor: Option<usize>,
+    /// A conflict the view scrolls to, until it says it has.
+    pub jump: Option<usize>,
+}
+
+/// What undo in the conflict resolver brings back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictSnapshot {
+    pub choices: Vec<Option<Choice>>,
+    pub result: String,
+    pub edited: bool,
 }
 
 impl ConflictState {
@@ -788,6 +802,33 @@ impl ConflictState {
             .iter()
             .filter(|choice| choice.is_none())
             .count()
+    }
+
+    fn snapshot(&self) -> ConflictSnapshot {
+        ConflictSnapshot {
+            choices: self.choices.clone(),
+            result: self.result.clone(),
+            edited: self.edited,
+        }
+    }
+
+    fn restore(&mut self, snapshot: ConflictSnapshot) {
+        self.choices = snapshot.choices;
+        self.result = snapshot.result;
+        self.edited = snapshot.edited;
+    }
+
+    /// Goes back to the state before the last change (`back`), or forward again.
+    pub fn step(&mut self, back: bool) {
+        let now = self.snapshot();
+        let found = if back {
+            self.history.undo(now)
+        } else {
+            self.history.redo(now)
+        };
+        if let Some(snapshot) = found {
+            self.restore(snapshot);
+        }
     }
 }
 
@@ -1413,6 +1454,12 @@ pub enum Message {
     ConflictChoose(usize, Choice),
     ConflictChooseAll(Choice),
     ConflictEdit(String),
+    /// Undoes the last choice or edit in the conflict resolver (`true`), or redoes it.
+    ConflictStep(bool),
+    /// Scrolls to the next conflict without a choice.
+    ConflictNext,
+    /// The view scrolled to the conflict it was asked to.
+    ConflictJumped,
     ConflictSave,
     OpenRebase(Option<String>),
     RebaseLoaded(Answer<Vec<Commit>>),
@@ -2000,6 +2047,10 @@ impl App {
                     tab.undo = labels;
                 }
                 Task::none()
+            }
+            // In the conflict resolver, undo is about its choices, not the repository.
+            Message::Undo | Message::Redo if matches!(self.overlay, Some(Overlay::Conflict(_))) => {
+                Task::done(Message::ConflictStep(matches!(message, Message::Undo)))
             }
             Message::Undo | Message::Redo => {
                 let back = matches!(message, Message::Undo);
@@ -3020,9 +3071,37 @@ impl App {
             }
             Message::ConflictChooseAll(choice) => self.conflict_choose(None, choice, false),
             Message::ConflictEdit(text) => {
-                if let Some(Overlay::Conflict(state)) = &mut self.overlay {
-                    state.edited |= state.result != text;
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay
+                    && state.result != text
+                {
+                    // One step of undo for a run of typing: the result as it was before it.
+                    if !state.edited {
+                        let before = state.snapshot();
+                        state.history.record(before);
+                    }
+                    state.edited = true;
                     state.result = text;
+                }
+                Task::none()
+            }
+            Message::ConflictStep(back) => {
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay {
+                    state.step(back);
+                }
+                Task::none()
+            }
+            Message::ConflictNext => {
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay
+                    && let Some(next) = logic::next_unresolved(&state.choices, state.cursor)
+                {
+                    state.cursor = Some(next);
+                    state.jump = Some(next);
+                }
+                Task::none()
+            }
+            Message::ConflictJumped => {
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay {
+                    state.jump = None;
                 }
                 Task::none()
             }
@@ -5496,6 +5575,9 @@ impl App {
             choices: Vec::new(),
             result: String::new(),
             edited: false,
+            history: logic::UndoStack::default(),
+            cursor: None,
+            jump: None,
         })));
         Task::perform(
             async move { answer(ops::conflict_versions(&repo, &path).await) },
@@ -5524,6 +5606,7 @@ impl App {
             ));
             return Task::none();
         }
+        let before = state.snapshot();
         match index {
             Some(index) => {
                 if let Some(slot) = state.choices.get_mut(index) {
@@ -5543,6 +5626,9 @@ impl App {
             state.result = logic::build_result(&data.chunks, &state.choices);
         }
         state.edited = false;
+        if state.snapshot() != before {
+            state.history.record(before);
+        }
         Task::none()
     }
 

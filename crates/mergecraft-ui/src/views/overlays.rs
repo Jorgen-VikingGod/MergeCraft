@@ -1015,6 +1015,16 @@ fn conflict(ui: &mut Ui, cx: &Cx, state: &ConflictState) {
                         ));
                     }
                     text(ui, summary, size, c.text);
+                    ui.add_space(8.0);
+                    if count > 0 && btn(ui, look, "Next unresolved", state.unresolved() > 0) {
+                        cx.send(Message::ConflictNext);
+                    }
+                    if btn(ui, look, "Undo", state.history.can_undo()) {
+                        cx.send(Message::ConflictStep(true));
+                    }
+                    if btn(ui, look, "Redo", state.history.can_redo()) {
+                        cx.send(Message::ConflictStep(false));
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if btn(ui, look, "Use their file", true) {
                             cx.send(resolve(Some("theirs")));
@@ -1059,7 +1069,11 @@ fn conflict(ui: &mut Ui, cx: &Cx, state: &ConflictState) {
                         let which = index;
                         index += 1;
                         let before = at.checked_sub(1).and_then(|before| data.chunks.get(before));
-                        conflict_card(ui, cx, which, choice, before, ours, theirs);
+                        let card = conflict_card(ui, cx, which, choice, before, ours, theirs);
+                        if state.jump == Some(which) {
+                            card.scroll_to_me(Some(Align::TOP));
+                            cx.send(Message::ConflictJumped);
+                        }
                     }
                 });
             });
@@ -1117,83 +1131,86 @@ fn conflict_card(
     before: Option<&ConflictChunk>,
     ours: &[String],
     theirs: &[String],
-) {
+) -> egui::Response {
     let look = cx.look();
     let c = &look.c;
     let size = look.text_size;
-    card(look).inner_margin(Margin::same(8)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-        ui.horizontal(|ui| {
-            text(
-                ui,
-                trf("Conflict {number}", &[("number", &(which + 1).to_string())]),
-                size,
-                c.text,
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (label, option) in [
-                    ("Theirs + ours", Choice::TheirsOurs),
-                    ("Ours + theirs", Choice::OursTheirs),
-                    ("Theirs", Choice::Theirs),
-                    ("Ours", Choice::Ours),
-                ] {
-                    if toggle(ui, look, label, choice == Some(option)) {
-                        cx.send(Message::ConflictChoose(which, option));
+    card(look)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            ui.horizontal(|ui| {
+                text(
+                    ui,
+                    trf("Conflict {number}", &[("number", &(which + 1).to_string())]),
+                    size,
+                    c.text,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for (label, option) in [
+                        ("Theirs + ours", Choice::TheirsOurs),
+                        ("Ours + theirs", Choice::OursTheirs),
+                        ("Theirs", Choice::Theirs),
+                        ("Ours", Choice::Ours),
+                    ] {
+                        if toggle(ui, look, label, choice == Some(option)) {
+                            cx.send(Message::ConflictChoose(which, option));
+                        }
                     }
+                });
+            });
+            if let Some(ConflictChunk::Common { lines }) = before {
+                let tail: Vec<String> = lines.iter().rev().take(3).rev().cloned().collect();
+                if !tail.is_empty() {
+                    super::widgets::code_block(
+                        ui,
+                        look,
+                        ("resolver-context", which),
+                        &tail,
+                        c.text_muted,
+                    );
+                }
+            }
+            let taken = |ours_side: bool| match choice {
+                Some(Choice::Ours) => ours_side,
+                Some(Choice::Theirs) => !ours_side,
+                Some(_) => true,
+                None => false,
+            };
+            let status = cx.app.current().and_then(|tab| tab.status.as_ref());
+            let (ours_label, theirs_label) = crate::logic::side_labels(
+                status.and_then(|status| status.operation.as_ref()),
+                status.and_then(|status| status.sides.as_ref()),
+            );
+            ui.columns(2, |columns| {
+                for (column, label, lines, tint, picked) in [
+                    (0, &ours_label, ours, c.conflict_ours, taken(true)),
+                    (1, &theirs_label, theirs, c.conflict_theirs, taken(false)),
+                ] {
+                    let ui = &mut columns[column];
+                    Frame::new()
+                        .fill(tint)
+                        .stroke(Stroke::new(1.0, if picked { c.accent } else { c.border }))
+                        .corner_radius(6)
+                        .inner_margin(Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            muted(ui, look, label.as_str(), size - 1.0);
+                            let empty = [tr("(empty)").to_owned()];
+                            super::widgets::code_block(
+                                ui,
+                                look,
+                                ("resolver-side", which, column),
+                                if lines.is_empty() { &empty } else { lines },
+                                c.text,
+                            );
+                        });
                 }
             });
-        });
-        if let Some(ConflictChunk::Common { lines }) = before {
-            let tail: Vec<String> = lines.iter().rev().take(3).rev().cloned().collect();
-            if !tail.is_empty() {
-                super::widgets::code_block(
-                    ui,
-                    look,
-                    ("resolver-context", which),
-                    &tail,
-                    c.text_muted,
-                );
-            }
-        }
-        let taken = |ours_side: bool| match choice {
-            Some(Choice::Ours) => ours_side,
-            Some(Choice::Theirs) => !ours_side,
-            Some(_) => true,
-            None => false,
-        };
-        let status = cx.app.current().and_then(|tab| tab.status.as_ref());
-        let (ours_label, theirs_label) = crate::logic::side_labels(
-            status.and_then(|status| status.operation.as_ref()),
-            status.and_then(|status| status.sides.as_ref()),
-        );
-        ui.columns(2, |columns| {
-            for (column, label, lines, tint, picked) in [
-                (0, &ours_label, ours, c.conflict_ours, taken(true)),
-                (1, &theirs_label, theirs, c.conflict_theirs, taken(false)),
-            ] {
-                let ui = &mut columns[column];
-                Frame::new()
-                    .fill(tint)
-                    .stroke(Stroke::new(1.0, if picked { c.accent } else { c.border }))
-                    .corner_radius(6)
-                    .inner_margin(Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        muted(ui, look, label.as_str(), size - 1.0);
-                        let empty = [tr("(empty)").to_owned()];
-                        super::widgets::code_block(
-                            ui,
-                            look,
-                            ("resolver-side", which, column),
-                            if lines.is_empty() { &empty } else { lines },
-                            c.text,
-                        );
-                    });
-            }
-        });
-    });
+        })
+        .response
 }
 
 fn rebase(ui: &mut Ui, cx: &Cx, state: &RebaseState) {
