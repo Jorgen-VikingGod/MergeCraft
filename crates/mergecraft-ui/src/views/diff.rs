@@ -14,7 +14,7 @@ use super::widgets::{
     split_x, text, warning,
 };
 use super::{Cx, icon};
-use crate::app::{DIFF_ROW_HEIGHT, DiffPane, DiffRow, Message, PaneKey};
+use crate::app::{DIFF_HUNK_HEIGHT, DIFF_ROW_HEIGHT, DiffPane, DiffRow, Message, PaneKey};
 use crate::i18n::{tr, trf};
 use crate::logic::plural;
 use crate::theme::{CODE_SIZE, Look};
@@ -24,7 +24,6 @@ const SIGN_WIDTH: f32 = 14.0;
 const SPLIT_BAR: f32 = 3.0;
 const TEXT_MARGIN: f32 = 12.0;
 const OVERSCAN: usize = 6;
-const HUNK_HEIGHT: f32 = 33.0;
 const TAB_WIDTH: usize = 4;
 
 /// Columns a line takes up: tabs are wider, and so are East Asian characters.
@@ -43,7 +42,7 @@ fn columns(line: &str) -> usize {
 
 fn row_height(row: &DiffRow) -> f32 {
     match row {
-        DiffRow::Hunk(_) => HUNK_HEIGHT,
+        DiffRow::Hunk(_) => DIFF_HUNK_HEIGHT,
         DiffRow::Line(..) | DiffRow::Split(..) => DIFF_ROW_HEIGHT,
     }
 }
@@ -108,6 +107,7 @@ fn code(
     hunk: usize,
     index: usize,
     line: &DiffLine,
+    wants_marks: bool,
 ) -> Arc<Galley> {
     let font = FontId::monospace(CODE_SIZE);
     let format = |color: Color32| TextFormat {
@@ -122,20 +122,59 @@ fn code(
     };
     if line.t == '\\' {
         job.append(&line.text, 0.0, format(look.c.text_muted));
-    } else if let Some(runs) = pane
-        .highlights
-        .as_ref()
+        return ui.painter().layout_job(job);
+    }
+    let plain = [(look.c.text, 0..line.text.len())];
+    let highlights = pane.highlights.as_ref();
+    let runs = highlights
         .and_then(|all| all.get(&(hunk, index)))
-    {
-        for (color, range) in runs {
-            if let Some(piece) = line.text.get(range.clone()) {
-                job.append(&expand_tabs(piece), 0.0, format(*color));
+        .map_or(&plain[..], Vec::as_slice);
+    // The words that changed get a stronger tint behind them.
+    let marks = (matches!(line.t, '+' | '-') && wants_marks)
+        .then(|| pane.word_marks(hunk))
+        .and_then(|all| all.get(&index).cloned())
+        .unwrap_or_default();
+    let mark = if line.t == '+' {
+        look.c.diff_add_mark
+    } else {
+        look.c.diff_del_mark
+    };
+    for (color, range) in runs {
+        for (piece, marked) in split_at_marks(range.clone(), &marks) {
+            if let Some(text) = line.text.get(piece) {
+                let mut format = format(*color);
+                if marked {
+                    format.background = mark;
+                }
+                job.append(&expand_tabs(text), 0.0, format);
             }
         }
-    } else {
-        job.append(&expand_tabs(&line.text), 0.0, format(look.c.text));
     }
     ui.painter().layout_job(job)
+}
+
+/// `range` cut where marks begin and end, each piece with whether it is marked.
+fn split_at_marks(
+    range: std::ops::Range<usize>,
+    marks: &[std::ops::Range<usize>],
+) -> Vec<(std::ops::Range<usize>, bool)> {
+    let mut pieces = Vec::new();
+    let mut at = range.start;
+    for mark in marks {
+        let (start, end) = (mark.start.max(at), mark.end.min(range.end));
+        if start >= end {
+            continue;
+        }
+        if at < start {
+            pieces.push((at..start, false));
+        }
+        pieces.push((start..end, true));
+        at = end;
+    }
+    if at < range.end {
+        pieces.push((at..range.end, false));
+    }
+    pieces
 }
 
 /// The text with its tabs as spaces; most lines have none and aren't copied. The diff keeps
@@ -225,7 +264,15 @@ impl Lines<'_> {
             look.c.text_muted,
         );
         let left = rect.left() + NUMBER_WIDTH * 2.0 + SIGN_WIDTH;
-        let galley = code(ui, look, self.pane, hunk, index, line);
+        let galley = code(
+            ui,
+            look,
+            self.pane,
+            hunk,
+            index,
+            line,
+            self.cx.app.settings.diff.word_marks,
+        );
         painter.galley(Pos2::new(left, rect.top()), galley, look.c.text);
         self.click(ui, rect, hunk, index, line.t);
     }
@@ -267,7 +314,15 @@ impl Lines<'_> {
             );
         }
         let text_left = rect.left() + NUMBER_WIDTH + SPLIT_BAR + 6.0;
-        let galley = code(ui, look, self.pane, hunk, index, line);
+        let galley = code(
+            ui,
+            look,
+            self.pane,
+            hunk,
+            index,
+            line,
+            self.cx.app.settings.diff.word_marks,
+        );
         painter.galley(Pos2::new(text_left, rect.top()), galley, c.text);
         self.click(ui, rect, hunk, index, line.t);
     }
@@ -403,7 +458,7 @@ pub fn view(
     bar(ui, 35.0, c.panel, 12.0, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         icon::icon(ui, "file", 14.0, c.text_muted);
-        let reserve = if actions.is_some() { 420.0 } else { 220.0 };
+        let reserve = if actions.is_some() { 472.0 } else { 272.0 };
         ui.scope(|ui| {
             ui.set_max_width((available_width - reserve).max(80.0));
             text(ui, title, 13.0, c.text);
@@ -415,6 +470,29 @@ pub fn view(
             if let Some(chosen) = segmented(ui, look, ["Unified", "Split"], usize::from(split)) {
                 cx.send(Message::SetSplit(chosen == 1));
             }
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (forward, name, id, tip) in [
+                (true, "arrow-down", "diff.next", "Next change"),
+                (false, "arrow-up", "diff.previous", "Previous change"),
+            ] {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                super::widgets::icon_in(ui, look, &response, rect, name, 14.0, true);
+                let tip = match cx.app.shortcut(id) {
+                    Some(chord) => trf(
+                        "{command} ({key})",
+                        &[
+                            ("command", tr(tip)),
+                            ("key", &chord.display(craft_keymap::Platform::current())),
+                        ],
+                    ),
+                    None => tr(tip).to_owned(),
+                };
+                if response.on_hover_text(tip).clicked() {
+                    cx.send(Message::NextChange(forward));
+                }
+            }
+            ui.spacing_mut().item_spacing.x = 4.0;
             if let Some(actions) = actions {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 actions(ui);
@@ -431,12 +509,12 @@ pub fn view(
         return;
     }
 
-    // Line staging can't work while the diff ignores whitespace: it wouldn't match the file.
-    // A commit's lines are only taken back for a file it modified.
+    // Line staging can't work while the diff leaves whitespace or blank lines out: it wouldn't
+    // match the file. A commit's lines are only taken back for a file it modified.
     let revert = stage_mode == Some("revert");
     let stage_mode = stage_mode.filter(|_| !revert || diff.status == "M");
     let selectable =
-        stage_mode.is_some() && !cx.app.settings.diff.ignore_whitespace && diff.status != "?";
+        stage_mode.is_some() && cx.app.settings.diff.options().exact() && diff.status != "?";
     let shown_mode = stage_mode.filter(|_| selectable);
     let note = if selectable && stage_mode == Some("revert") {
         Some(tr(
@@ -447,12 +525,14 @@ pub fn view(
             "Click lines to select them (Shift+click for a range), then stage or discard just those lines.",
         ))
     } else if revert {
-        stage_mode.map(|_| tr("Reverting lines is disabled while “Ignore whitespace” is on."))
+        stage_mode.map(|_| {
+            tr("Reverting lines is disabled while the diff leaves whitespace or blank lines out.")
+        })
     } else if stage_mode.is_some() {
         Some(if diff.status == "?" {
             tr("Untracked file: stage the whole file to include it.")
         } else {
-            tr("Line staging is disabled while “Ignore whitespace” is on.")
+            tr("Line staging is disabled while the diff leaves whitespace or blank lines out.")
         })
     } else {
         None
@@ -608,6 +688,16 @@ enum Side {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_a_run_where_the_marks_are() {
+        assert_eq!(
+            super::split_at_marks(0..10, &[2..4, 8..12]),
+            [(0..2, false), (2..4, true), (4..8, false), (8..10, true)]
+        );
+        let before = vec![0..2, 3..4];
+        assert_eq!(super::split_at_marks(5..7, &before), [(5..7, false)]);
+    }
 
     #[test]
     fn counts_columns_like_the_screen_does() {

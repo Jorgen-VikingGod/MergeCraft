@@ -96,6 +96,8 @@ pub struct Shell {
     shot: Option<Shot>,
     /// When to see next whether a repository is due for its background fetch.
     next_fetch_check: std::time::Instant,
+    /// Whether the window had the focus last frame: getting it back reads the repository again.
+    focused: bool,
     /// What the craft-ui runtime is told before each frame (`craft.rs`).
     runtime_input: crate::craft::Runtime,
     /// The control server, when `MERGECRAFT_CONTROL_PORT` asks for one (craft-automation).
@@ -207,6 +209,7 @@ impl Shell {
                 ..Shown::default()
             },
             next_fetch_check: std::time::Instant::now(),
+            focused: true,
             runtime_input: crate::craft::Runtime::default(),
             control,
             bench,
@@ -364,11 +367,15 @@ impl Shell {
     fn take_shot(&mut self, ctx: &egui::Context) {
         let Some(shot) = &mut self.shot else { return };
         shot.frames += 1;
-        // MERGECRAFT_SHOT_OPEN=menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|settings:<page> also opens that, to see how it looks.
-        if shot.frames == 20
-            && let Some(what) = std::env::var_os("MERGECRAFT_SHOT_OPEN")
+        // MERGECRAFT_SHOT_OPEN=menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|discard-hunk|conflict:<path>|settings:<page> also opens that, to see how it looks.
+        // A list (`changes,discard-hunk`) opens one after the other, 20 frames apart.
+        let steps: Vec<String> = std::env::var("MERGECRAFT_SHOT_OPEN")
+            .map(|what| what.split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
+        if shot.frames % 20 == 0
+            && let Some(what) = steps.get((shot.frames / 20).wrapping_sub(1) as usize)
         {
-            if let Some(message) = what.to_str().and_then(|what| self.open_message(what)) {
+            if let Some(message) = self.open_message(what) {
                 self.handle(message);
             }
             return;
@@ -391,7 +398,7 @@ impl Shell {
         ctx.request_repaint_after(Duration::from_millis(100));
         let planned = shot.rebase_plan.is_none()
             || std::env::var("MERGECRAFT_SHOT_OPEN").as_deref() != Ok("rebase");
-        if shot.frames > 60
+        if shot.frames > 40 + 20 * steps.len().max(1) as u32
             && planned
             && !shot.asked
             && self.app.current().is_some_and(|tab| !tab.loading)
@@ -442,7 +449,7 @@ impl Shell {
     }
 
     /// What `MERGECRAFT_SHOT_OPEN` (and the control server's `ui.open`) opens:
-    /// menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|settings:<page>.
+    /// menu|pull|changes|split|settings|rebase|delete|checkout|discards|clone|lfs|about|branch-menu|discard-hunk|conflict:<path>|settings:<page>.
     fn open_message(&mut self, what: &str) -> Option<Message> {
         Some(match what {
             "menu" => {
@@ -491,6 +498,12 @@ impl Shell {
             // rebase:<sha> rebases onto that commit.
             plan if plan.starts_with("rebase:") => {
                 Message::OpenRebase(Some(plan["rebase:".len()..].to_owned()))
+            }
+            // The first hunk of the file shown in local changes, asked to be discarded.
+            "discard-hunk" => Message::HunkAction(0, "discard"),
+            // conflict:<path> opens the resolver on that conflicted file.
+            file if file.starts_with("conflict:") => {
+                Message::OpenConflict(file["conflict:".len()..].to_owned())
             }
             "delete" => Message::Action(crate::actions::Action::DeleteBranch(
                 "rust-migration".to_owned(),
@@ -599,6 +612,11 @@ impl eframe::App for Shell {
             self.handle(Message::Tick);
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        let focused = ctx.input(|input| input.focused);
+        if focused && !self.focused {
+            self.handle(Message::WindowFocused);
+        }
+        self.focused = focused;
         // Background fetches: the app decides which repositories are due; this only wakes it.
         if self.app.settings.history.auto_fetch_minutes > 0 {
             let now = std::time::Instant::now();

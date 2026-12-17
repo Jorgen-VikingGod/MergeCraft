@@ -10,7 +10,7 @@ use crate::app::{
     App, Area, Effect, Message, PatchOf, Pick, RepoTab, SettingsPage, ToastKind, View,
 };
 use crate::command::Command;
-use crate::form::{Field, Form, Values};
+use crate::form::{Field, Form, Preview, Values};
 use crate::i18n::{tr, trf};
 use crate::logic::{self, Choice, plural, short_sha, split_upstream};
 use crate::menu::MenuItem;
@@ -1310,16 +1310,34 @@ impl App {
                     [one] => one.clone(),
                     many => plural(many.len(), "file"),
                 };
-                self.ask(Form::confirm(
-                    "Discard changes",
-                    &trf(
-                        "Discard all changes to {what}? A backup is kept: Repository › Recover discarded changes.",
-                        &[("what", &what)],
-                    ),
-                    "Discard",
-                    true,
-                    run(Command::Discard { paths }),
-                ))
+                // The changes that go: only what isn't staged, and untracked files whole.
+                let unstaged = self
+                    .current()
+                    .and_then(|tab| tab.status.as_ref())
+                    .map(|status| status.unstaged.as_slice())
+                    .unwrap_or_default();
+                let files: Vec<(String, String)> = paths
+                    .iter()
+                    .map(|path| {
+                        let status = unstaged
+                            .iter()
+                            .find(|file| file.path == *path)
+                            .map_or("M", |file| file.status.as_str());
+                        (status.to_owned(), path.clone())
+                    })
+                    .collect();
+                let question = if files.iter().any(|(status, _)| status == "?") {
+                    "Discard all changes to {what}? Untracked files are deleted. A backup is kept: Repository › Recover discarded changes."
+                } else {
+                    "Discard all changes to {what}? A backup is kept: Repository › Recover discarded changes."
+                };
+                let message = trf(question, &[("what", &what)]);
+                // One file is named in the question already.
+                let preview = Preview::Files(if paths.len() > 1 { files } else { Vec::new() });
+                self.ask(
+                    Form::confirm("Discard changes", &message, "Discard", true, run(Command::Discard { paths }))
+                        .preview(preview),
+                )
             }
             Action::CoAuthors => {
                 let current = self.current().map(|tab| tab.co_authors.clone()).unwrap_or_default();

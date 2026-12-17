@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use mergecraft_core::model::{ConflictChunk, Operation, OperationSides, Remote, Status};
+use mergecraft_core::model::{ConflictChunk, DiffLine, Operation, OperationSides, Remote, Status};
 
 use crate::i18n::{tr, trf};
 
@@ -386,6 +386,220 @@ pub fn split_upstream(
 
 // ------------------------------------------------------------- side by side
 
+/// Byte ranges of a line.
+type Spans = Vec<std::ops::Range<usize>>;
+
+/// The pieces a line is compared in: runs of letters, digits and `_`, runs of whitespace, and
+/// each other character on its own.
+fn words(text: &str) -> Vec<std::ops::Range<usize>> {
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
+    let mut pieces: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut last = None;
+    for (at, c) in text.char_indices() {
+        let kind = class(c);
+        match pieces.last_mut() {
+            Some(piece) if kind != 2 && last == Some(kind) => piece.end = at + c.len_utf8(),
+            _ => pieces.push(at..at + c.len_utf8()),
+        }
+        last = Some(kind);
+    }
+    pieces
+}
+
+/// The most pieces a line may have to be compared word by word; longer ones are left as
+/// they are, as comparing them would take too long.
+const MAX_WORDS: usize = 400;
+
+/// What changed between an old and a new line, word by word: the byte ranges in each that
+/// the other doesn't have. `None` when the lines have too little in common for that to help.
+fn changed_words(old: &str, new: &str) -> Option<(Spans, Spans)> {
+    let (a, b) = (words(old), words(new));
+    if a.len() > MAX_WORDS || b.len() > MAX_WORDS {
+        return None;
+    }
+    let (a_text, b_text) = (|i: usize| &old[a[i].clone()], |j: usize| &new[b[j].clone()]);
+    // The longest run of pieces both have, in order (a table of common lengths from the end).
+    let (n, m) = (a.len(), b.len());
+    let mut common = vec![0u16; (n + 1) * (m + 1)];
+    let at = |i: usize, j: usize| i * (m + 1) + j;
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            common[at(i, j)] = if a_text(i) == b_text(j) {
+                common[at(i + 1, j + 1)] + 1
+            } else {
+                common[at(i + 1, j)].max(common[at(i, j + 1)])
+            };
+        }
+    }
+    let (mut kept_a, mut kept_b) = (vec![false; n], vec![false; m]);
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a_text(i) == b_text(j) {
+            kept_a[i] = true;
+            kept_b[j] = true;
+            i += 1;
+            j += 1;
+        } else if common[at(i + 1, j)] >= common[at(i, j + 1)] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    // Lines that share too little are simply different: marking nearly all of them says
+    // nothing the line's own colour doesn't.
+    // Whitespace (the indent, say) is no likeness.
+    let shared: usize = (0..n)
+        .filter(|i| kept_a[*i] && !a_text(*i).trim().is_empty())
+        .map(|i| a[i].len())
+        .sum();
+    if shared * 10 < old.trim().len().max(new.trim().len()) * 4 {
+        return None;
+    }
+    let ranges = |pieces: &[std::ops::Range<usize>], kept: &[bool]| {
+        let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+        for (piece, kept) in pieces.iter().zip(kept) {
+            if *kept {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if last.end == piece.start => last.end = piece.end,
+                _ => out.push(piece.clone()),
+            }
+        }
+        out
+    };
+    Some((ranges(&a, &kept_a), ranges(&b, &kept_b)))
+}
+
+/// The words that changed in a hunk's lines, by line index: each run of removed lines is
+/// compared, line by line, with the run of added lines right after it.
+pub fn word_marks(lines: &[DiffLine]) -> BTreeMap<usize, Vec<std::ops::Range<usize>>> {
+    let mut marks = BTreeMap::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let removed: Vec<usize> = (index..lines.len())
+            .take_while(|at| lines[*at].t == '-')
+            .collect();
+        let added: Vec<usize> = (index + removed.len()..lines.len())
+            .take_while(|at| lines[*at].t == '+')
+            .collect();
+        if removed.is_empty() || added.is_empty() {
+            index += removed.len().max(1);
+            continue;
+        }
+        for (old, new) in removed.iter().zip(&added) {
+            if let Some((old_marks, new_marks)) =
+                changed_words(&lines[*old].text, &lines[*new].text)
+            {
+                marks.insert(*old, old_marks);
+                marks.insert(*new, new_marks);
+            }
+        }
+        index += removed.len() + added.len();
+    }
+    marks
+}
+
+/// Rows of context kept above a change the diff jumps to.
+const CHANGE_LEAD: f32 = 60.0;
+
+/// Where to scroll a diff for its next change (`forward`) or the one before, given where its
+/// changes start and where it is scrolled to now; `None` when there is none that way.
+pub fn next_change(tops: &[f32], offset: f32, forward: bool) -> Option<f32> {
+    let targets = tops.iter().map(|top| (top - CHANGE_LEAD).max(0.0));
+    if forward {
+        targets.filter(|to| *to > offset + 1.0).reduce(f32::min)
+    } else {
+        targets.filter(|to| *to < offset - 1.0).reduce(f32::max)
+    }
+}
+
+/// What discarding lines of a hunk does to the file: its added lines (`+`) are taken out
+/// (`-`), its removed ones put back (`+`). `chosen` is the lines picked, `None` for all.
+pub fn discard_preview(lines: &[DiffLine], chosen: Option<&[usize]>) -> Vec<(char, String)> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| chosen.is_none_or(|chosen| chosen.contains(index)))
+        .filter_map(|(_, line)| match line.t {
+            '+' => Some(('-', line.text.clone())),
+            '-' => Some(('+', line.text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Earlier and later states of something being edited, for undo and redo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoStack<T> {
+    back: Vec<T>,
+    forward: Vec<T>,
+}
+
+impl<T> Default for UndoStack<T> {
+    fn default() -> Self {
+        Self {
+            back: Vec::new(),
+            forward: Vec::new(),
+        }
+    }
+}
+
+impl<T> UndoStack<T> {
+    /// The most states kept to go back to.
+    const LIMIT: usize = 200;
+
+    /// Keeps `before`, the state a change is about to leave, to go back to. A new change
+    /// forgets what could be redone.
+    pub fn record(&mut self, before: T) {
+        self.back.push(before);
+        if self.back.len() > Self::LIMIT {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+    }
+
+    /// The state to go back to from `now`, which redo brings back.
+    pub fn undo(&mut self, now: T) -> Option<T> {
+        let earlier = self.back.pop()?;
+        self.forward.push(now);
+        Some(earlier)
+    }
+
+    /// The state undo left, from `now`, which undo goes back to again.
+    pub fn redo(&mut self, now: T) -> Option<T> {
+        let later = self.forward.pop()?;
+        self.back.push(now);
+        Some(later)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.forward.is_empty()
+    }
+}
+
+/// The next conflict without a choice after `after` (from the start for `None`), going round
+/// to the first one past the end.
+pub fn next_unresolved(choices: &[Option<Choice>], after: Option<usize>) -> Option<usize> {
+    let start = after.map_or(0, |after| after + 1);
+    let open = |index: &usize| choices[*index].is_none();
+    (start..choices.len())
+        .find(open)
+        .or_else(|| (0..start.min(choices.len())).find(open))
+}
+
 /// Pairs removed and added runs; context lines appear on both sides.
 /// Items are line indices within a hunk.
 pub fn to_split(tags: &[char]) -> Vec<(Option<usize>, Option<usize>)> {
@@ -469,7 +683,7 @@ pub fn build_result(chunks: &[ConflictChunk], choices: &[Option<Choice>]) -> Str
 /// The commands keys can be given to: (id, English label, default keys). Keys are written as
 /// craft-keymap chords, where `Cmd` is Ctrl outside macOS. The arrow keys, Escape and the
 /// rebase editor's letters are fixed and not listed.
-pub const SHORTCUTS: [(&str, &str, &[&str]); 19] = [
+pub const SHORTCUTS: [(&str, &str, &[&str]); 21] = [
     ("view.history", "All commits", &["Cmd+1"]),
     ("view.changes", "Local changes", &["Cmd+2"]),
     ("edit.undo", "Undo the last operation", &["Cmd+Z"]),
@@ -499,6 +713,8 @@ pub const SHORTCUTS: [(&str, &str, &[&str]); 19] = [
     ("zoom.reset", "Actual size", &["Cmd+0"]),
     ("window.fullscreen", "Full screen", &["F11"]),
     ("palette", "Find a command", &["Cmd+Shift+P", "F1"]),
+    ("diff.next", "Next change", &["F7"]),
+    ("diff.previous", "Previous change", &["Shift+F7"]),
     (
         "repo.terminal",
         "Open a terminal in the repository",
@@ -1536,6 +1752,131 @@ pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn undo_and_redo_go_back_and_forth() {
+        let mut stack = super::UndoStack::default();
+        assert_eq!(stack.undo(1), None, "nothing to undo yet");
+        stack.record(1);
+        stack.record(2);
+        // Now at 3.
+        assert_eq!(stack.undo(3), Some(2));
+        assert_eq!(stack.undo(2), Some(1));
+        assert!(!stack.can_undo());
+        assert_eq!(stack.redo(1), Some(2));
+        assert!(stack.can_redo());
+        stack.record(2);
+        assert!(!stack.can_redo(), "a new change forgets the redo");
+        assert_eq!(stack.undo(4), Some(2));
+    }
+
+    #[test]
+    fn the_next_unresolved_conflict_goes_round() {
+        use super::{Choice, next_unresolved};
+        let choices = [None, Some(Choice::Ours), None, Some(Choice::Theirs)];
+        assert_eq!(next_unresolved(&choices, None), Some(0));
+        assert_eq!(next_unresolved(&choices, Some(0)), Some(2));
+        assert_eq!(
+            next_unresolved(&choices, Some(2)),
+            Some(0),
+            "round to the start"
+        );
+        assert_eq!(next_unresolved(&[Some(Choice::Ours)], None), None);
+        assert_eq!(next_unresolved(&[], Some(3)), None);
+    }
+
+    #[test]
+    fn a_discard_takes_out_added_lines_and_puts_back_removed_ones() {
+        use mergecraft_core::model::DiffLine;
+        let line = |t, text: &str| DiffLine {
+            t,
+            text: text.into(),
+            old: None,
+            new: None,
+            raw: None,
+        };
+        let lines = [
+            line(' ', "same"),
+            line('-', "old"),
+            line('+', "new"),
+            line('+', "more"),
+        ];
+        assert_eq!(
+            super::discard_preview(&lines, None),
+            [
+                ('+', "old".into()),
+                ('-', "new".into()),
+                ('-', "more".into())
+            ]
+        );
+        assert_eq!(
+            super::discard_preview(&lines, Some(&[0, 3])),
+            [('-', "more".into())],
+            "only the picked lines, and never context"
+        );
+    }
+
+    #[test]
+    fn changed_words_are_marked_in_both_lines() {
+        use mergecraft_core::model::DiffLine;
+        let line = |t, text: &str| DiffLine {
+            t,
+            text: text.into(),
+            old: None,
+            new: None,
+            raw: None,
+        };
+        let lines = [
+            line(' ', "fn main() {"),
+            line('-', "    let total = count + 1;"),
+            line('-', "    something else entirely"),
+            line('+', "    let total = count + 2;"),
+            line('+', "    完全に違う行です"),
+            line('+', "    an extra line"),
+        ];
+        let marks = super::word_marks(&lines);
+        let at = |index: usize| {
+            marks
+                .get(&index)
+                .map(|ranges| {
+                    ranges
+                        .iter()
+                        .map(|range| &lines[index].text[range.clone()])
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(at(1), ["1"]);
+        assert_eq!(at(3), ["2"]);
+        assert!(at(2).is_empty() && at(4).is_empty(), "nothing in common");
+        assert!(at(5).is_empty(), "no removed line to compare with");
+        assert!(at(0).is_empty(), "context");
+
+        // Sharing the indent and a word or two isn't enough.
+        let lines = [
+            line('-', "    println!(\"{total}\");"),
+            line('+', "    let shown = total * 10;"),
+        ];
+        assert!(super::word_marks(&lines).is_empty());
+
+        let lines = [line('-', "a(b, c)"), line('+', "a(b, d, c)")];
+        let marks = super::word_marks(&lines);
+        assert!(marks[&0].is_empty(), "nothing was taken out");
+        assert_eq!(&lines[1].text[marks[&1][0].clone()], "d, ");
+    }
+
+    #[test]
+    fn next_change_moves_from_change_to_change() {
+        use super::next_change;
+        let tops = [0.0, 200.0, 500.0];
+        assert_eq!(next_change(&tops, 0.0, true), Some(140.0));
+        assert_eq!(next_change(&tops, 140.0, true), Some(440.0));
+        assert_eq!(next_change(&tops, 440.0, true), None, "the last one");
+        assert_eq!(next_change(&tops, 440.0, false), Some(140.0));
+        assert_eq!(next_change(&tops, 140.0, false), Some(0.0));
+        assert_eq!(next_change(&tops, 0.0, false), None, "the first one");
+        assert_eq!(next_change(&tops, 300.0, false), Some(140.0), "between two");
+        assert_eq!(next_change(&[], 0.0, true), None);
+    }
 
     #[test]
     fn a_file_tree_puts_folders_first_and_joins_lone_folders() {

@@ -198,8 +198,8 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
   `ui.set`, `ui.resize`, `ui.menu.list`, `ui.menu.invoke`, `rebase.actions` and `app.quit`. A new thing a
   script needs to open or read goes there. Launch it with `MERGECRAFT_CONFIG_DIR` set, as tests do.
 - `MERGECRAFT_SHOT_OPEN=settings` (and `menu`, `pull`, `changes`, `split`, `rebase`, `delete`, `checkout`,
-  `discards`, `clone`, `lfs`, `about`, `palette`, `branch-menu`, `update` (the prompt for a made-up release), or `settings:git` and the other settings pages) opens that
-  before the picture is taken. With `rebase`, `MERGECRAFT_SHOT_REBASE_BASE=<sha>` rebases onto that commit and
+  `discards`, `clone`, `lfs`, `about`, `palette`, `branch-menu`, `discard-hunk` (after `changes`), `conflict:<path>` (the resolver on that file), `update` (the prompt for a made-up release), or `settings:git` and the other settings pages) opens that
+  before the picture is taken. A list such as `changes,discard-hunk` opens one after the other, 20 frames apart. With `rebase`, `MERGECRAFT_SHOT_REBASE_BASE=<sha>` rebases onto that commit and
   `MERGECRAFT_SHOT_REBASE_ACTIONS=pick,reword,squash,…` sets each step's action. Set `language = "de"` under `[general]` in the test folder's `config.toml`
   to look at a translated window.
 - Updates come from craft-update (`updates.rs`), which reads the newest GitHub release and picks this system's

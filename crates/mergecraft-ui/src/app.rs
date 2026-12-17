@@ -1,7 +1,7 @@
 //! Application state, messages and the update loop.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use mergecraft_core::{Error, ops, queries, repos, undo};
 
 use crate::actions::{Action, MenuRequest};
 use crate::command::Command;
-use crate::form::{FieldKind, Form};
+use crate::form::{FieldKind, Form, Preview};
 use crate::highlight::{self, Highlights};
 use crate::i18n::{tr, trf};
 use crate::logic::{self, Choice, Scope, plural, short_sha};
@@ -28,9 +28,13 @@ use crate::theme::Look;
 /// Height of one commit row; lists are virtualised on this.
 pub const ROW_HEIGHT: f32 = 26.0;
 pub const DIFF_ROW_HEIGHT: f32 = 20.0;
+/// A hunk's header row in a diff.
+pub const DIFF_HUNK_HEIGHT: f32 = 33.0;
 pub const BLAME_ROW_HEIGHT: f32 = 20.0;
 pub const REBASE_ROW_HEIGHT: f32 = 36.0;
 const SEARCH_LIMIT: usize = 500;
+/// Coming back to the window fetches a repository not fetched for this long.
+const FOCUS_FETCH_AFTER: Duration = Duration::from_secs(15);
 const FILE_HISTORY_LIMIT: usize = 1000;
 const REFLOG_LIMIT: usize = 500;
 
@@ -111,7 +115,12 @@ pub struct DiffPane {
     pub hscroll: Cell<f32>,
     pub selection: BTreeSet<(usize, usize)>,
     pub anchor: Option<(usize, usize)>,
+    /// The words that changed in each hunk's lines, worked out when the hunk is first drawn.
+    pub word_marks: RefCell<HashMap<usize, Arc<WordMarks>>>,
 }
+
+/// The byte ranges of the words that changed, by line index within a hunk.
+pub type WordMarks = BTreeMap<usize, Vec<std::ops::Range<usize>>>;
 
 impl Default for DiffPane {
     fn default() -> Self {
@@ -134,6 +143,7 @@ impl Default for DiffPane {
             hscroll: Cell::new(0.0),
             selection: BTreeSet::new(),
             anchor: None,
+            word_marks: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -154,6 +164,23 @@ impl DiffPane {
         self.loading = false;
         self.selection.clear();
         self.anchor = None;
+        self.word_marks.get_mut().clear();
+    }
+
+    /// The words that changed in the lines of `hunk`, worked out once.
+    pub fn word_marks(&self, hunk: usize) -> Arc<WordMarks> {
+        let mut known = self.word_marks.borrow_mut();
+        known
+            .entry(hunk)
+            .or_insert_with(|| {
+                let lines = self
+                    .diff
+                    .as_ref()
+                    .and_then(|diff| diff.hunks.get(hunk))
+                    .map_or(&[][..], |hunk| hunk.lines.as_slice());
+                Arc::new(logic::word_marks(lines))
+            })
+            .clone()
     }
 
     /// Stops the read under way, if any; its git process ends with it.
@@ -166,6 +193,7 @@ impl DiffPane {
 
     pub fn rebuild_rows(&mut self, split: bool) {
         self.rows.clear();
+        self.word_marks.get_mut().clear();
         self.layout.get_mut().0 = -1.0;
         self.max_cols.set(None);
         self.hscroll.set(0.0);
@@ -184,6 +212,35 @@ impl DiffPane {
                     .extend((0..hunk.lines.len()).map(|line| DiffRow::Line(index, line)));
             }
         }
+    }
+
+    /// Where each change starts: the top of each row that changes a line and follows one that
+    /// doesn't, as the diff view lays the rows out.
+    pub fn change_tops(&self) -> Vec<f32> {
+        let Some(diff) = &self.diff else {
+            return Vec::new();
+        };
+        let changed = |hunk: usize, line: Option<usize>| {
+            line.and_then(|line| diff.hunks.get(hunk)?.lines.get(line))
+                .is_some_and(|line| matches!(line.t, '+' | '-'))
+        };
+        let mut tops = Vec::new();
+        let (mut top, mut before) = (0.0, false);
+        for row in &self.rows {
+            let (height, now) = match *row {
+                DiffRow::Hunk(_) => (DIFF_HUNK_HEIGHT, false),
+                DiffRow::Line(hunk, line) => (DIFF_ROW_HEIGHT, changed(hunk, Some(line))),
+                DiffRow::Split(hunk, left, right) => {
+                    (DIFF_ROW_HEIGHT, changed(hunk, left) || changed(hunk, right))
+                }
+            };
+            if now && !before {
+                tops.push(top);
+            }
+            before = now;
+            top += height;
+        }
+        tops
     }
 
     pub fn selected_in(&self, hunk: usize) -> Vec<usize> {
@@ -222,8 +279,7 @@ pub struct DiffKey {
     sha: String,
     path: String,
     orig: Option<String>,
-    context: i64,
-    ignore_whitespace: bool,
+    options: DiffOptions,
 }
 
 pub enum DiffRequest {
@@ -254,7 +310,7 @@ pub enum DiffRequest {
 impl DiffRequest {
     /// The key a diff is cached under; `None` for one that can change (the working tree, or
     /// refs that can move).
-    fn cache_key(&self, context: i64, ignore_whitespace: bool) -> Option<DiffKey> {
+    fn cache_key(&self, options: DiffOptions) -> Option<DiffKey> {
         match self {
             Self::Commit {
                 sha,
@@ -266,8 +322,7 @@ impl DiffRequest {
                 sha: sha.clone(),
                 path: path.clone(),
                 orig: orig.clone(),
-                context,
-                ignore_whitespace,
+                options,
             }),
             _ => None,
         }
@@ -722,6 +777,20 @@ pub struct ConflictState {
     pub choices: Vec<Option<Choice>>,
     pub result: String,
     pub edited: bool,
+    /// Earlier choices and results, for undo and redo.
+    pub history: logic::UndoStack<ConflictSnapshot>,
+    /// The conflict "Next unresolved" went to last.
+    pub cursor: Option<usize>,
+    /// A conflict the view scrolls to, until it says it has.
+    pub jump: Option<usize>,
+}
+
+/// What undo in the conflict resolver brings back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictSnapshot {
+    pub choices: Vec<Option<Choice>>,
+    pub result: String,
+    pub edited: bool,
 }
 
 impl ConflictState {
@@ -733,6 +802,33 @@ impl ConflictState {
             .iter()
             .filter(|choice| choice.is_none())
             .count()
+    }
+
+    fn snapshot(&self) -> ConflictSnapshot {
+        ConflictSnapshot {
+            choices: self.choices.clone(),
+            result: self.result.clone(),
+            edited: self.edited,
+        }
+    }
+
+    fn restore(&mut self, snapshot: ConflictSnapshot) {
+        self.choices = snapshot.choices;
+        self.result = snapshot.result;
+        self.edited = snapshot.edited;
+    }
+
+    /// Goes back to the state before the last change (`back`), or forward again.
+    pub fn step(&mut self, back: bool) {
+        let now = self.snapshot();
+        let found = if back {
+            self.history.undo(now)
+        } else {
+            self.history.redo(now)
+        };
+        if let Some(snapshot) = found {
+            self.restore(snapshot);
+        }
     }
 }
 
@@ -1358,6 +1454,12 @@ pub enum Message {
     ConflictChoose(usize, Choice),
     ConflictChooseAll(Choice),
     ConflictEdit(String),
+    /// Undoes the last choice or edit in the conflict resolver (`true`), or redoes it.
+    ConflictStep(bool),
+    /// Scrolls to the next conflict without a choice.
+    ConflictNext,
+    /// The view scrolled to the conflict it was asked to.
+    ConflictJumped,
     ConflictSave,
     OpenRebase(Option<String>),
     RebaseLoaded(Answer<Vec<Commit>>),
@@ -1397,13 +1499,18 @@ pub enum Message {
     /// The system draws the title bar from the next start on, or no longer does.
     ToggleSystemTitleBar,
     SetSplit(bool),
+    /// Scrolls the diff in view to its next change (`true`) or the one before.
+    NextChange(bool),
     /// Show the file lists as folders (true) or as paths.
     SetFileTree(bool),
     /// Open or close a folder of a file list shown as a tree.
     ToggleFolder(Listing, String),
     SetContext(String),
-    SetIgnoreWhitespace(bool),
+    SetWhitespace(Whitespace),
+    SetIgnoreBlankLines(bool),
+    SetDiffAlgorithm(DiffAlgorithm),
     SetSyntax(bool),
+    SetWordMarks(bool),
     SetLogLimit(String),
     SetFetchOnOpen(bool),
     SetConflictCheck(bool),
@@ -1424,6 +1531,8 @@ pub enum Message {
     SetAutoFetch(u32),
     /// Sent now and then by the window: fetches the repositories that are due.
     AutoFetchTick,
+    /// The window got the focus back: what changed meanwhile shows.
+    WindowFocused,
     /// A background fetch ended; `true` when something new came in.
     AutoFetched(String, Answer<bool>),
     /// Shows or hides a column of the history list.
@@ -1938,6 +2047,10 @@ impl App {
                     tab.undo = labels;
                 }
                 Task::none()
+            }
+            // In the conflict resolver, undo is about its choices, not the repository.
+            Message::Undo | Message::Redo if matches!(self.overlay, Some(Overlay::Conflict(_))) => {
+                Task::done(Message::ConflictStep(matches!(message, Message::Undo)))
             }
             Message::Undo | Message::Redo => {
                 let back = matches!(message, Message::Undo);
@@ -2958,9 +3071,37 @@ impl App {
             }
             Message::ConflictChooseAll(choice) => self.conflict_choose(None, choice, false),
             Message::ConflictEdit(text) => {
-                if let Some(Overlay::Conflict(state)) = &mut self.overlay {
-                    state.edited |= state.result != text;
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay
+                    && state.result != text
+                {
+                    // One step of undo for a run of typing: the result as it was before it.
+                    if !state.edited {
+                        let before = state.snapshot();
+                        state.history.record(before);
+                    }
+                    state.edited = true;
                     state.result = text;
+                }
+                Task::none()
+            }
+            Message::ConflictStep(back) => {
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay {
+                    state.step(back);
+                }
+                Task::none()
+            }
+            Message::ConflictNext => {
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay
+                    && let Some(next) = logic::next_unresolved(&state.choices, state.cursor)
+                {
+                    state.cursor = Some(next);
+                    state.jump = Some(next);
+                }
+                Task::none()
+            }
+            Message::ConflictJumped => {
+                if let Some(Overlay::Conflict(state)) = &mut self.overlay {
+                    state.jump = None;
                 }
                 Task::none()
             }
@@ -3298,6 +3439,22 @@ impl App {
                 }
                 Task::none()
             }
+            Message::NextChange(forward) => {
+                let pane = match &self.overlay {
+                    Some(Overlay::FileHistory { pane, .. }) => Some(&**pane),
+                    _ => self.current().map(|tab| match tab.view {
+                        View::Changes => &tab.changes_pane,
+                        View::History | View::Stash => &tab.commit_pane,
+                    }),
+                };
+                if let Some(pane) = pane {
+                    let tops = pane.change_tops();
+                    if let Some(to) = logic::next_change(&tops, pane.offset, forward) {
+                        pane.scroll_to.set(Some(to));
+                    }
+                }
+                Task::none()
+            }
             Message::SetSplit(split) => {
                 self.set_split(split);
                 Task::none()
@@ -3310,10 +3467,25 @@ impl App {
                 self.save_settings();
                 self.reload_diffs()
             }
-            Message::SetIgnoreWhitespace(value) => {
-                self.settings.diff.ignore_whitespace = value;
+            Message::SetWhitespace(value) => {
+                self.settings.diff.set_whitespace(value);
                 self.save_settings();
                 self.reload_diffs()
+            }
+            Message::SetIgnoreBlankLines(value) => {
+                self.settings.diff.ignore_blank_lines = value;
+                self.save_settings();
+                self.reload_diffs()
+            }
+            Message::SetDiffAlgorithm(value) => {
+                self.settings.diff.algorithm = value;
+                self.save_settings();
+                self.reload_diffs()
+            }
+            Message::SetWordMarks(value) => {
+                self.settings.diff.word_marks = value;
+                self.save_settings();
+                Task::none()
             }
             Message::SetSyntax(value) => {
                 self.settings.diff.syntax_highlight = value;
@@ -3340,41 +3512,21 @@ impl App {
             }
             Message::AutoFetchTick => {
                 let minutes = self.settings.history.auto_fetch_minutes;
-                // Never while a command runs, or while the user is in the middle of an
-                // operation: the fetch would only get in the way.
-                if minutes == 0 || self.busy.is_some() {
-                    return Task::none();
-                }
                 let every = Duration::from_secs(u64::from(minutes) * 60);
-                let mut tasks = Vec::new();
-                for tab in &mut self.tabs {
-                    let operating = tab
-                        .status
-                        .as_ref()
-                        .is_some_and(|status| status.operation.is_some());
-                    if tab.fetching
-                        || operating
-                        || tab.refs.remotes.is_empty()
-                        || tab.last_fetch.elapsed() < every
-                    {
-                        continue;
+                self.background_fetch(every, false)
+            }
+            Message::WindowFocused => {
+                // The file lists at once, rather than when the watcher gets to them: a file
+                // saved in another program shows right away.
+                let status = match self.current() {
+                    Some(tab) => {
+                        let path = tab.path.clone();
+                        self.refresh(&path, Scope::Status)
                     }
-                    tab.fetching = true;
-                    let path = tab.path.clone();
-                    tasks.push(Task::perform(
-                        async move {
-                            let result = answer(
-                                mergecraft_core::runner::in_background(ops::fetch_background(
-                                    &path, true,
-                                ))
-                                .await,
-                            );
-                            (path, result)
-                        },
-                        |(path, result)| Message::AutoFetched(path, result),
-                    ));
-                }
-                Task::batch(tasks)
+                    None => Task::none(),
+                };
+                // And with background fetches on, what changed on the remote meanwhile.
+                Task::batch([status, self.background_fetch(FOCUS_FETCH_AFTER, true)])
             }
             Message::AutoFetched(path, result) => {
                 let Some(tab) = self.tab_mut(&path) else {
@@ -3861,6 +4013,44 @@ impl App {
     // ------------------------------------------------------------ loading
 
     /// Reads the repository open in a tab again, now or once the refresh running for it is done.
+    /// Fetches, quietly, each repository (or only the one in view) not fetched for `every`. Off
+    /// while background fetches are, while a command runs, or while the user is in the middle
+    /// of an operation: the fetch would only get in the way.
+    fn background_fetch(&mut self, every: Duration, only_current: bool) -> Task<Message> {
+        if self.settings.history.auto_fetch_minutes == 0 || self.busy.is_some() {
+            return Task::none();
+        }
+        let active = self.active;
+        let mut tasks = Vec::new();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let operating = tab
+                .status
+                .as_ref()
+                .is_some_and(|status| status.operation.is_some());
+            if (only_current && index != active)
+                || tab.fetching
+                || operating
+                || tab.refs.remotes.is_empty()
+                || tab.last_fetch.elapsed() < every
+            {
+                continue;
+            }
+            tab.fetching = true;
+            let path = tab.path.clone();
+            tasks.push(Task::perform(
+                async move {
+                    let result = answer(
+                        mergecraft_core::runner::in_background(ops::fetch_background(&path, true))
+                            .await,
+                    );
+                    (path, result)
+                },
+                |(path, result)| Message::AutoFetched(path, result),
+            ));
+        }
+        Task::batch(tasks)
+    }
+
     fn refresh(&mut self, path: &str, scope: Scope) -> Task<Message> {
         self.tab_mut(path)
             .and_then(|tab| tab.refreshes.request(scope))
@@ -4456,11 +4646,8 @@ impl App {
     }
 
     fn load_diff(&mut self, repo: &str, key: PaneKey, request: DiffRequest) -> Task<Message> {
-        let (context, ignore_ws) = (
-            self.settings.diff.context,
-            self.settings.diff.ignore_whitespace,
-        );
-        let cache_key = request.cache_key(context, ignore_ws);
+        let options = self.settings.diff.options();
+        let cache_key = request.cache_key(options);
         let cached = cache_key.as_ref().and_then(|cache_key| {
             (key != PaneKey::Overlay)
                 .then(|| self.tab_mut(repo)?.diffs.get(cache_key))
@@ -4500,32 +4687,14 @@ impl App {
                     DiffRequest::Working {
                         path, staged, orig, ..
                     } => {
-                        queries::working_diff(
-                            &repo,
-                            &path,
-                            staged,
-                            context,
-                            ignore_ws,
-                            orig.as_deref(),
-                        )
-                        .await
+                        queries::working_diff(&repo, &path, staged, &options, orig.as_deref()).await
                     }
                     DiffRequest::Commit {
                         sha,
                         base: Base::Lookup,
                         path,
                         orig,
-                    } => {
-                        queries::commit_diff(
-                            &repo,
-                            &sha,
-                            &path,
-                            orig.as_deref(),
-                            context,
-                            ignore_ws,
-                        )
-                        .await
-                    }
+                    } => queries::commit_diff(&repo, &sha, &path, orig.as_deref(), &options).await,
                     DiffRequest::Commit {
                         sha,
                         base,
@@ -4542,16 +4711,15 @@ impl App {
                             &sha,
                             &path,
                             orig.as_deref(),
-                            context,
-                            ignore_ws,
+                            &options,
                         )
                         .await
                     }
                     DiffRequest::Compare { base, target, path } => {
-                        queries::range_diff(&repo, &base, &target, &path, context).await
+                        queries::range_diff(&repo, &base, &target, &path, options.context).await
                     }
                     DiffRequest::Stash { name, path } => {
-                        queries::stash_diff(&repo, &name, &path, context).await
+                        queries::stash_diff(&repo, &name, &path, options.context).await
                     }
                 };
                 (repo, answer(result.map(|diff| diff.map(Arc::new))))
@@ -4712,21 +4880,35 @@ impl App {
             context,
         };
         if mode == "discard" {
+            let preview = tab
+                .changes_pane
+                .diff
+                .as_ref()
+                .and_then(|diff| diff.hunks.get(hunk))
+                .map(|found| {
+                    let chosen = tab.changes_pane.selected_in(hunk);
+                    let chosen = (!chosen.is_empty()).then_some(chosen.as_slice());
+                    logic::discard_preview(&found.lines, chosen)
+                })
+                .unwrap_or_default();
             let what = if count > 0 {
                 trf("{lines} selected", &[("lines", &plural(count, "line"))])
             } else {
                 tr("this hunk").to_owned()
             };
-            self.form = Some(Form::confirm(
-                "Discard changes",
-                &trf(
-                    "Discard {what}? A backup is kept: Repository › Recover discarded changes.",
-                    &[("what", &what)],
-                ),
-                "Discard",
-                true,
-                Message::Run(command),
-            ));
+            self.form = Some(
+                Form::confirm(
+                    "Discard changes",
+                    &trf(
+                        "Discard {what}? A backup is kept: Repository › Recover discarded changes.",
+                        &[("what", &what)],
+                    ),
+                    "Discard",
+                    true,
+                    Message::Run(command),
+                )
+                .preview(Preview::Lines(preview)),
+            );
             return Task::none();
         }
         Task::done(Message::Run(command))
@@ -5393,6 +5575,9 @@ impl App {
             choices: Vec::new(),
             result: String::new(),
             edited: false,
+            history: logic::UndoStack::default(),
+            cursor: None,
+            jump: None,
         })));
         Task::perform(
             async move { answer(ops::conflict_versions(&repo, &path).await) },
@@ -5421,6 +5606,7 @@ impl App {
             ));
             return Task::none();
         }
+        let before = state.snapshot();
         match index {
             Some(index) => {
                 if let Some(slot) = state.choices.get_mut(index) {
@@ -5440,6 +5626,9 @@ impl App {
             state.result = logic::build_result(&data.chunks, &state.choices);
         }
         state.edited = false;
+        if state.snapshot() != before {
+            state.history.record(before);
+        }
         Task::none()
     }
 
@@ -5671,6 +5860,8 @@ impl App {
             "zoom.reset" => Message::Zoom(0.0),
             "window.fullscreen" => Message::Window(WindowAction::ToggleFullscreen),
             "palette" => Message::Palette(true),
+            "diff.next" => Message::NextChange(true),
+            "diff.previous" => Message::NextChange(false),
             "repo.terminal" => Message::OpenTerminal(self.current()?.path.clone()),
             // Without an editor, the key does what its menu entry offers: choosing one.
             "repo.editor"

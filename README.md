@@ -67,8 +67,10 @@ Craft apps.
   the scroll bar), and its edge in the header drags. Each message starts with a block in its lane's
   colour, and a message or name cut off shows in full under the pointer.
 - **Commit details** with the signature's state for signed commits, and **diffs** per file: unified or
-  side by side, syntax highlighted; long lines scroll sideways, and each side of a side-by-side diff has
-  its own scroll bar.
+  side by side, syntax highlighted, with the words that changed within a line highlighted; long lines
+  scroll sideways, and each side of a side-by-side diff has its own scroll bar. *Settings › Diffs* can
+  leave out whitespace (at line ends, changes in amount, or all of it) and blank lines, and choose
+  git's line-matching algorithm (Myers, minimal, patience, histogram).
 - **Columns**: right-click the column header to choose author, date, commit and a Changes column (lines
   added and removed); drag the date and author columns' left edge to resize them.
 - **Hide or solo branches** with the eye and filter icons on a branch's row in the sidebar, or from its
@@ -98,7 +100,8 @@ Craft apps.
   just a hunk or some lines), browse, rename, apply, pop, drop, take a single file back, or turn one into
   a branch that starts where the stash was made.
 - **Discarded changes are kept** for 30 days (*Repository › Recover discarded changes*), and can be put
-  back without overwriting what changed since.
+  back without overwriting what changed since. Before a discard, its question lists the files, or the
+  lines that go and come back.
 - **Patches**: save a commit, the commits from one up to HEAD, or the local changes as a patch; apply a
   patch or a mailbox (`git am`).
 - **.gitignore** from the changes list, clean untracked files (with a preview), check out a file as it was
@@ -114,7 +117,8 @@ Craft apps.
 - **Fetch, pull and push** with live progress: merge, rebase or fast-forward pulls, force with lease. When
   a push or pull fails, MergeCraft offers the way out (set the upstream, add a remote, push with lease).
 - **Background fetch** every few minutes (Settings › Repository; off by default), quiet and never
-  prompting.
+  prompting; coming back to the window also fetches the repository in view if its last fetch was more
+  than 15 seconds ago. The file lists are read again as soon as the window has the focus.
 - **Remotes**: add, edit (with a separate push URL), remove, prune; delete tags on one chosen remote;
   forget the saved passwords of a repository's remotes.
 - **Checkout with local changes** asks first: stash and reapply, bring them along, commit first, or put
@@ -136,6 +140,8 @@ Craft apps.
 - **Merge, rebase (with optional autostash), cherry-pick, revert and reset** (soft, mixed, keep, hard)
   from the menus of commits, branches and tags. A banner with Continue / Skip / Abort shows while an
   operation is in progress, and a built-in **conflict resolver** picks ours, theirs or both per conflict.
+  Its choices and hand edits can be undone and redone (Ctrl/⌘ + Z), and *Next unresolved* goes to the
+  next conflict still without a choice.
 - **Conflict check**: the merge and rebase dialogs say beforehand which files would conflict (git 2.38+).
 - **Interactive rebase editor**: each commit's action from a dropdown (pick, reword, edit, squash, fixup,
   drop) or its key, drag or the arrows to reorder, the highlighted commit's author, message and files
@@ -305,6 +311,7 @@ in `config.toml` and shown in the menus.
 | Ctrl/⌘ + + / − / 0 | Zoom |
 | F5 or Ctrl/⌘ + R | Refresh repository |
 | F11 | Full screen |
+| F7 / Shift + F7 | Next / previous change in the diff (also the ↓ ↑ arrows above it) |
 | F1 or Ctrl/⌘ + Shift + P | Find a command (command palette) |
 | Ctrl/⌘ + Shift + T | Open a terminal in the repository |
 | Ctrl/⌘ + Shift + E | Open the repository in the editor |

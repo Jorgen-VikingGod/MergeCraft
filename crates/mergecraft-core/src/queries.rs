@@ -763,14 +763,23 @@ pub async fn commit_detail(repo: &str, sha: &str) -> Result<CommitDetail> {
         .ok_or_else(|| Error::Invalid(format!("Could not read commit {sha}")))
 }
 
-fn diff_flags(context: i64, ignore_whitespace: bool) -> Vec<String> {
+fn diff_flags(options: &DiffOptions) -> Vec<String> {
     let mut flags = vec![
-        format!("-U{}", context.clamp(0, 1000)),
+        format!("-U{}", options.context.clamp(0, 1000)),
         "-M".to_owned(),
         "--no-ext-diff".to_owned(),
     ];
-    if ignore_whitespace {
-        flags.push("-w".to_owned());
+    match options.whitespace {
+        Whitespace::Show => {}
+        Whitespace::AtLineEnd => flags.push("--ignore-space-at-eol".to_owned()),
+        Whitespace::Amount => flags.push("-b".to_owned()),
+        Whitespace::All => flags.push("-w".to_owned()),
+    }
+    if options.ignore_blank_lines {
+        flags.push("--ignore-blank-lines".to_owned());
+    }
+    if let Some(algorithm) = options.algorithm.flag() {
+        flags.push(format!("--diff-algorithm={algorithm}"));
     }
     flags
 }
@@ -786,15 +795,14 @@ pub async fn commit_diff(
     sha: &str,
     path: &str,
     orig_path: Option<&str>,
-    context: i64,
-    ignore_whitespace: bool,
+    options: &DiffOptions,
 ) -> Result<Option<FileDiff>> {
     let detail = git(repo, &["rev-list", "--parents", "-n", "1", check_ref(sha)?]).await?;
     let text = detail.out();
     let parts: Vec<&str> = text.split_whitespace().collect();
     let sha = parts.first().copied().unwrap_or("");
     let base = parts.get(1).copied();
-    commit_diff_from(repo, base, sha, path, orig_path, context, ignore_whitespace).await
+    commit_diff_from(repo, base, sha, path, orig_path, options).await
 }
 
 /// The diff of one file in a commit against `base`, its first parent (`None` for a root
@@ -805,14 +813,13 @@ pub async fn commit_diff_from(
     sha: &str,
     path: &str,
     orig_path: Option<&str>,
-    context: i64,
-    ignore_whitespace: bool,
+    options: &DiffOptions,
 ) -> Result<Option<FileDiff>> {
     let base = match base {
         Some(base) => check_ref(base)?.to_owned(),
         None => empty_tree(repo).await?,
     };
-    let flags = diff_flags(context, ignore_whitespace);
+    let flags = diff_flags(options);
     let mut args = vec!["diff"];
     args.extend(flags.iter().map(String::as_str));
     args.extend([base.as_str(), check_ref(sha)?, "--"]);
@@ -828,7 +835,7 @@ pub async fn range_diff(
     path: &str,
     context: i64,
 ) -> Result<Option<FileDiff>> {
-    let flags = diff_flags(context, false);
+    let flags = diff_flags(&DiffOptions::with_context(context));
     let mut args = vec!["diff"];
     args.extend(flags.iter().map(String::as_str));
     if target == WORKTREE || base == WORKTREE {
@@ -840,7 +847,8 @@ pub async fn range_diff(
         let diff = diff_one(repo, &args).await?;
         if diff.is_none() && target == WORKTREE {
             // A new file git doesn't track yet.
-            return working_diff(repo, path, false, context, false, None).await;
+            return working_diff(repo, path, false, &DiffOptions::with_context(context), None)
+                .await;
         }
         return Ok(diff);
     }
@@ -1019,11 +1027,10 @@ pub async fn working_diff(
     repo: &str,
     path: &str,
     staged: bool,
-    context: i64,
-    ignore_whitespace: bool,
+    options: &DiffOptions,
     orig_path: Option<&str>,
 ) -> Result<Option<FileDiff>> {
-    let flags = diff_flags(context, ignore_whitespace);
+    let flags = diff_flags(options);
     let mut args = vec!["diff"];
     args.extend(flags.iter().map(String::as_str));
     if staged {

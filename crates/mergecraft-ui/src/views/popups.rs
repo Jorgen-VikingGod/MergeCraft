@@ -2,11 +2,13 @@
 
 use egui::{Align2, Area, Context, Id, Margin, Order, Rect, Sense, Ui, vec2};
 
-use super::widgets::{area_edit, check, choice, floating, icon_button, line_edit, text};
+use super::widgets::{
+    area_edit, card, check, choice, floating, icon_button, line_edit, status_color, text,
+};
 use super::{Cx, dialog};
 use crate::app::{Message, Toast, ToastKind};
-use crate::form::{FieldKind, Form};
-use crate::i18n::tr;
+use crate::form::{FieldKind, Form, Preview};
+use crate::i18n::{tr, trf};
 use crate::menu::{Mark, Menu, MenuItem};
 use craft_ui::contract::overlay::Anchor;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
@@ -52,6 +54,11 @@ pub fn form(ui: &mut Ui, cx: &Cx, form: &Form) {
                     .wrap(),
                 );
             }
+            if let Some(preview) = &form.preview {
+                preview_list(ui, cx, preview);
+                // The footer sits right under the body: room for the card's edge.
+                ui.add_space(4.0);
+            }
             for (index, field) in form.fields.iter().enumerate() {
                 form_field(ui, cx, index, field);
             }
@@ -82,6 +89,69 @@ pub fn form(ui: &mut Ui, cx: &Cx, form: &Form) {
     }
 }
 
+/// The most rows a preview shows; the rest are counted.
+const PREVIEW_ROWS: usize = 12;
+/// The height of one row of a preview.
+const PREVIEW_ROW: f32 = 18.0;
+
+/// What a confirmation changes, in a card under its question: files with their status, or
+/// lines in the colours of what happens to them. A long list shows its start and a count.
+fn preview_list(ui: &mut Ui, cx: &Cx, preview: &Preview) {
+    let look = cx.look();
+    let c = &look.c;
+    if matches!(preview, Preview::Lines(_)) {
+        text(
+            ui,
+            tr("Red lines are taken out of the file, green ones come back."),
+            12.0,
+            c.text_muted,
+        );
+    }
+    let rows: Vec<(&str, egui::Color32, &str)> = match preview {
+        Preview::Files(files) => files
+            .iter()
+            .map(|(status, path)| (status.as_str(), status_color(c, status), path.as_str()))
+            .collect(),
+        Preview::Lines(lines) => lines
+            .iter()
+            .map(|(sign, line)| match sign {
+                '-' => ("−", c.diff_del_text, line.as_str()),
+                _ => ("+", c.diff_add_text, line.as_str()),
+            })
+            .collect(),
+    };
+    card(look).inner_margin(Margin::same(8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+        let font = look.mono(12.0);
+        for (mark, color, line) in rows.iter().take(PREVIEW_ROWS) {
+            ui.allocate_ui(vec2(ui.available_width(), PREVIEW_ROW), |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(egui::RichText::new(*mark).font(font.clone()).color(*color));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(*line).font(font.clone()).color(*color),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+        }
+        if rows.len() > PREVIEW_ROWS {
+            ui.add_space(4.0);
+            text(
+                ui,
+                trf(
+                    "… and {count} more",
+                    &[("count", &(rows.len() - PREVIEW_ROWS).to_string())],
+                ),
+                12.0,
+                c.text_muted,
+            );
+        }
+    });
+}
+
 /// About how tall a form's body is, generously, to decide whether it needs a scroll area.
 fn estimated_height(form: &Form) -> f32 {
     let message = form.message.as_ref().map_or(0.0, |message| {
@@ -96,8 +166,11 @@ fn estimated_height(form: &Form) -> f32 {
             FieldKind::Check(_) => 32.0,
         })
         .sum();
+    let preview = form.preview.as_ref().map_or(0.0, |preview| {
+        preview.len().min(PREVIEW_ROWS + 1) as f32 * PREVIEW_ROW + 50.0
+    });
     let rows = form.fields.len() + 1;
-    message + fields + rows as f32 * 12.0
+    message + preview + fields + rows as f32 * 12.0
 }
 
 fn form_field(ui: &mut Ui, cx: &Cx, index: usize, field: &crate::form::Field) {

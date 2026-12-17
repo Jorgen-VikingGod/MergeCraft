@@ -110,9 +110,32 @@ impl Values {
     }
 }
 
+/// What a confirmation will change, listed under its question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preview {
+    /// Files with their status letter.
+    Files(Vec<(String, String)>),
+    /// Lines as the file will have them: `-` taken out, `+` put back.
+    Lines(Vec<(char, String)>),
+}
+
+impl Preview {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Files(rows) => rows.len(),
+            Self::Lines(rows) => rows.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 pub struct Form {
     pub title: String,
     pub message: Option<String>,
+    pub preview: Option<Preview>,
     pub fields: Vec<Field>,
     pub ok: String,
     pub danger: bool,
@@ -133,6 +156,7 @@ impl Form {
         Self {
             title: tr(title).to_owned(),
             message: None,
+            preview: None,
             fields: Vec::new(),
             ok: tr(ok).to_owned(),
             danger: false,
@@ -148,6 +172,10 @@ impl Form {
     }
     pub fn message(mut self, message: &str) -> Self {
         self.message = Some(tr(message).to_owned());
+        self
+    }
+    pub fn preview(mut self, preview: Preview) -> Self {
+        self.preview = (!preview.is_empty()).then_some(preview);
         self
     }
     pub fn field(mut self, field: Field) -> Self {

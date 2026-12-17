@@ -7,7 +7,7 @@ use std::process::Command as Process;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use futures::StreamExt;
-use mergecraft_core::model::ToolTarget;
+use mergecraft_core::model::{DiffAlgorithm, ToolTarget, Whitespace};
 use mergecraft_core::runner::set_editor_exe;
 use mergecraft_core::store::RepoStore;
 use mergecraft_core::watcher::WatchEvent;
@@ -15,6 +15,7 @@ use mergecraft_ui::App;
 use mergecraft_ui::actions::{Action, MenuRequest, RefTarget, commit_menu_items};
 use mergecraft_ui::app::{Area, CommitOption, Message, Overlay, ToastKind, View};
 use mergecraft_ui::command::Command;
+use mergecraft_ui::form::Preview;
 use mergecraft_ui::logic::Choice;
 use mergecraft_ui::menu::MenuItem;
 use mergecraft_ui::theme::Look;
@@ -570,7 +571,16 @@ async fn discarding_a_hunk_asks_first() {
         "changed\n",
         "nothing happens before the answer"
     );
-    assert!(app.form.is_some());
+    let form = app.form.as_ref().expect("asks");
+    assert_eq!(
+        form.preview,
+        Some(Preview::Lines(vec![
+            ('+', "one".into()),
+            ('-', "changed".into())
+        ])),
+        "shows what comes back and what goes"
+    );
+    assert!(Screen::new().show(&app).has("changed"));
     drive(&mut app, Message::FormCancel).await;
     assert_eq!(
         std::fs::read_to_string(f.path.join("a.txt")).unwrap(),
@@ -593,6 +603,20 @@ async fn discarded_changes_can_be_recovered() {
     let mut app = opened(&f, false).await;
     let paths = vec!["a.txt".to_owned(), "new.txt".to_owned()];
     drive(&mut app, Message::Action(Action::Discard(paths))).await;
+    let form = app.form.as_ref().expect("asks");
+    assert_eq!(
+        form.preview,
+        Some(Preview::Files(vec![
+            ("M".into(), "a.txt".into()),
+            ("?".into(), "new.txt".into())
+        ]))
+    );
+    assert!(
+        form.message
+            .as_deref()
+            .is_some_and(|message| message.contains("Untracked files are deleted")),
+        "warns that the new file goes"
+    );
     drive(&mut app, Message::FormSubmit).await;
     assert_eq!(f.read("a.txt"), "one\n");
     assert!(!f.path.join("new.txt").exists());
@@ -883,6 +907,58 @@ async fn choosing_a_side_asks_before_replacing_hand_edits() {
     };
     assert_eq!(state.result, "ours\n");
     assert!(!state.edited);
+}
+
+#[tokio::test]
+async fn conflict_choices_and_edits_can_be_undone_and_redone() {
+    let f = empty_fixture();
+    conflicting(&f);
+    let mut app = opened(&f, false).await;
+    drive(
+        &mut app,
+        Message::Run(Command::Merge {
+            reference: "other".into(),
+            mode: "default".into(),
+        }),
+    )
+    .await;
+    drive(&mut app, Message::OpenConflict("c.txt".into())).await;
+    let state = |app: &App| {
+        let Some(Overlay::Conflict(state)) = &app.overlay else {
+            panic!("open")
+        };
+        (state.choices.clone(), state.result.clone(), state.edited)
+    };
+    let loaded = state(&app);
+    drive(&mut app, Message::ConflictNext).await;
+    let Some(Overlay::Conflict(open)) = &app.overlay else {
+        panic!("open")
+    };
+    assert_eq!(open.jump, Some(0), "scrolls to the one undecided conflict");
+
+    drive(&mut app, Message::ConflictChoose(0, Choice::Ours)).await;
+    // Typing is one step, however many keys.
+    drive(&mut app, Message::ConflictEdit("ours\nmine".into())).await;
+    drive(&mut app, Message::ConflictEdit("ours\nmine too\n".into())).await;
+    let typed = state(&app);
+    assert!(typed.2);
+    // A choice replaces the typing; undo brings it back, as Ctrl+Z does in the resolver.
+    drive(&mut app, Message::ConflictChoose(0, Choice::Theirs)).await;
+    drive(&mut app, Message::FormSubmit).await;
+    assert_eq!(state(&app).1, "theirs\n");
+    drive(&mut app, Message::Undo).await;
+    assert_eq!(state(&app), typed, "the hand edits are back");
+    drive(&mut app, Message::ConflictStep(true)).await;
+    assert_eq!(state(&app).1, "ours\n");
+    drive(&mut app, Message::ConflictStep(true)).await;
+    assert_eq!(state(&app), loaded);
+    drive(&mut app, Message::Redo).await;
+    assert_eq!(state(&app).0, [Some(Choice::Ours)]);
+    assert_eq!(
+        f.subjects().len(),
+        2,
+        "undo in the resolver never touches the repository"
+    );
 }
 
 #[tokio::test]
@@ -1321,6 +1397,86 @@ async fn settings_persist_and_change_the_diff() {
         std::slice::from_ref(&f.repo),
         "open tabs are remembered"
     );
+}
+
+#[tokio::test]
+async fn diff_options_leave_out_whitespace_and_stop_line_staging() {
+    let f = empty_fixture();
+    f.commit("a.txt", "one\ntwo\n", "first");
+    f.write("a.txt", "one  \ntwo\n");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    let has_diff = |app: &App| app.current().unwrap().changes_pane.diff.is_some();
+    assert!(has_diff(&app), "a space at the end is a change");
+    drive(&mut app, Message::SetWhitespace(Whitespace::AtLineEnd)).await;
+    assert!(!has_diff(&app), "left out at line ends");
+    assert!(
+        !app.settings.diff.options().exact(),
+        "lines can't be staged"
+    );
+    drive(&mut app, Message::SetWhitespace(Whitespace::Show)).await;
+    assert!(has_diff(&app));
+    drive(
+        &mut app,
+        Message::SetDiffAlgorithm(DiffAlgorithm::Histogram),
+    )
+    .await;
+    drive(&mut app, Message::SetIgnoreBlankLines(true)).await;
+    assert!(has_diff(&app), "not a blank line");
+
+    app.flush_settings();
+    let saved = mergecraft_ui::settings::Settings::load(&f.root.join("config"));
+    assert_eq!(saved.diff.algorithm, DiffAlgorithm::Histogram);
+    assert!(saved.diff.ignore_blank_lines);
+    assert_eq!(saved.diff.whitespace, Whitespace::Show);
+}
+
+#[tokio::test]
+async fn the_words_that_changed_in_a_line_are_marked() {
+    let f = empty_fixture();
+    f.commit("a.txt", "let total = 1;\n", "first");
+    f.write("a.txt", "let total = 2;\n");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    let pane = &app.current().unwrap().changes_pane;
+    let lines = &pane.diff.as_ref().unwrap().hunks[0].lines;
+    let marks = pane.word_marks(0);
+    let marked = |index: usize| &lines[index].text[marks[&index][0].clone()];
+    assert_eq!((marked(0), marked(1)), ("1", "2"));
+    assert!(app.settings.diff.word_marks, "on by default");
+    drive(&mut app, Message::SetWordMarks(false)).await;
+    app.flush_settings();
+    let saved = mergecraft_ui::settings::Settings::load(&f.root.join("config"));
+    assert!(!saved.diff.word_marks);
+}
+
+#[tokio::test]
+async fn f7_moves_through_the_changes_of_a_diff() {
+    let f = empty_fixture();
+    let lines: Vec<String> = (1..=60).map(|n| n.to_string()).collect();
+    f.commit("a.txt", &(lines.join("\n") + "\n"), "first");
+    let mut changed = lines.clone();
+    changed[4] = "five".into();
+    changed[49] = "fifty".into();
+    f.write("a.txt", &(changed.join("\n") + "\n"));
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    let tops = app.current().unwrap().changes_pane.change_tops();
+    assert_eq!(tops.len(), 2, "two changes: {tops:?}");
+    let target = |app: &App| app.current().unwrap().changes_pane.scroll_to.take();
+
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::NONE)).await;
+    let first = target(&app).expect("scrolls to the first change");
+    assert!(first <= tops[0]);
+    app.tabs[app.active].changes_pane.offset = first;
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::NONE)).await;
+    let second = target(&app).expect("and on to the second");
+    assert!(second > first && second <= tops[1]);
+    app.tabs[app.active].changes_pane.offset = second;
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::NONE)).await;
+    assert_eq!(target(&app), None, "no third change");
+    drive(&mut app, Message::Key(egui::Key::F7, Modifiers::SHIFT)).await;
+    assert_eq!(target(&app), Some(first), "Shift+F7 goes back");
 }
 
 #[tokio::test]
@@ -3414,6 +3570,48 @@ async fn repositories_are_fetched_in_the_background_when_due() {
             .any(|branch| branch.name == "origin/main"),
         "the sidebar shows what came in"
     );
+}
+
+#[tokio::test]
+async fn coming_back_to_the_window_reads_files_and_fetches() {
+    let f = fixture();
+    let remote = f.root.join("remote.git");
+    git(
+        &f.root,
+        &["clone", "-q", "--bare", &f.repo, remote.to_str().unwrap()],
+    );
+    f.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    let mut app = opened(&f, false).await;
+    let ago = |seconds| {
+        std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(seconds))
+            .unwrap()
+    };
+
+    // Saved in another program meanwhile: shows without waiting for the watcher.
+    f.write("elsewhere.txt", "new\n");
+    app.tabs[app.active].last_fetch = ago(60);
+    drive(&mut app, Message::WindowFocused).await;
+    let status = app.current().unwrap().status.as_ref().unwrap();
+    assert!(
+        status
+            .unstaged
+            .iter()
+            .any(|file| file.path == "elsewhere.txt"),
+        "{status:?}"
+    );
+    assert!(
+        f.git(&["branch", "-r"]).is_empty(),
+        "no fetch while background fetches are off"
+    );
+
+    drive(&mut app, Message::SetAutoFetch(5)).await;
+    app.tabs[app.active].last_fetch = ago(5);
+    drive(&mut app, Message::WindowFocused).await;
+    assert!(f.git(&["branch", "-r"]).is_empty(), "fetched a moment ago");
+    app.tabs[app.active].last_fetch = ago(20);
+    drive(&mut app, Message::WindowFocused).await;
+    assert!(f.git(&["branch", "-r"]).contains("origin/main"));
 }
 
 #[tokio::test]

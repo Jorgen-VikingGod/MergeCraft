@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use mergecraft_core::model::{LogFilter, LogOptions};
+use mergecraft_core::model::{DiffOptions, LogFilter, LogOptions};
 use mergecraft_core::{queries, runner};
 
 #[tokio::main(flavor = "multi_thread")]
@@ -36,8 +36,7 @@ async fn main() {
                     &detail.sha,
                     &file.path,
                     file.orig_path.as_deref(),
-                    3,
-                    false,
+                    &DiffOptions::with_context(3),
                 )
                 .await
                 .expect("diff");
