@@ -200,6 +200,8 @@ pub struct Diff {
     pub ignore_whitespace: bool,
     pub split: bool,
     pub syntax_highlight: bool,
+    /// The words that changed within a changed line stand out.
+    pub word_marks: bool,
 }
 
 impl Default for Diff {
@@ -212,6 +214,7 @@ impl Default for Diff {
             ignore_whitespace: false,
             split: false,
             syntax_highlight: true,
+            word_marks: true,
         }
     }
 }

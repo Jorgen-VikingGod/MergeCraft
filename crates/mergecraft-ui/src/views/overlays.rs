@@ -2125,6 +2125,14 @@ fn settings_diffs(ui: &mut Ui, cx: &Cx) {
     ) {
         cx.send(Message::SetSyntax(on));
     }
+    if let Some(on) = check(
+        ui,
+        values.diff.word_marks,
+        "Highlight the words that changed in a line",
+        true,
+    ) {
+        cx.send(Message::SetWordMarks(on));
+    }
 }
 
 /// A drop-down of settings values, each with its English label.

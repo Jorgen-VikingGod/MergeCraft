@@ -108,6 +108,7 @@ fn code(
     hunk: usize,
     index: usize,
     line: &DiffLine,
+    wants_marks: bool,
 ) -> Arc<Galley> {
     let font = FontId::monospace(CODE_SIZE);
     let format = |color: Color32| TextFormat {
@@ -122,20 +123,59 @@ fn code(
     };
     if line.t == '\\' {
         job.append(&line.text, 0.0, format(look.c.text_muted));
-    } else if let Some(runs) = pane
-        .highlights
-        .as_ref()
+        return ui.painter().layout_job(job);
+    }
+    let plain = [(look.c.text, 0..line.text.len())];
+    let highlights = pane.highlights.as_ref();
+    let runs = highlights
         .and_then(|all| all.get(&(hunk, index)))
-    {
-        for (color, range) in runs {
-            if let Some(piece) = line.text.get(range.clone()) {
-                job.append(&expand_tabs(piece), 0.0, format(*color));
+        .map_or(&plain[..], Vec::as_slice);
+    // The words that changed get a stronger tint behind them.
+    let marks = (matches!(line.t, '+' | '-') && wants_marks)
+        .then(|| pane.word_marks(hunk))
+        .and_then(|all| all.get(&index).cloned())
+        .unwrap_or_default();
+    let mark = if line.t == '+' {
+        look.c.diff_add_mark
+    } else {
+        look.c.diff_del_mark
+    };
+    for (color, range) in runs {
+        for (piece, marked) in split_at_marks(range.clone(), &marks) {
+            if let Some(text) = line.text.get(piece) {
+                let mut format = format(*color);
+                if marked {
+                    format.background = mark;
+                }
+                job.append(&expand_tabs(text), 0.0, format);
             }
         }
-    } else {
-        job.append(&expand_tabs(&line.text), 0.0, format(look.c.text));
     }
     ui.painter().layout_job(job)
+}
+
+/// `range` cut where marks begin and end, each piece with whether it is marked.
+fn split_at_marks(
+    range: std::ops::Range<usize>,
+    marks: &[std::ops::Range<usize>],
+) -> Vec<(std::ops::Range<usize>, bool)> {
+    let mut pieces = Vec::new();
+    let mut at = range.start;
+    for mark in marks {
+        let (start, end) = (mark.start.max(at), mark.end.min(range.end));
+        if start >= end {
+            continue;
+        }
+        if at < start {
+            pieces.push((at..start, false));
+        }
+        pieces.push((start..end, true));
+        at = end;
+    }
+    if at < range.end {
+        pieces.push((at..range.end, false));
+    }
+    pieces
 }
 
 /// The text with its tabs as spaces; most lines have none and aren't copied. The diff keeps
@@ -225,7 +265,15 @@ impl Lines<'_> {
             look.c.text_muted,
         );
         let left = rect.left() + NUMBER_WIDTH * 2.0 + SIGN_WIDTH;
-        let galley = code(ui, look, self.pane, hunk, index, line);
+        let galley = code(
+            ui,
+            look,
+            self.pane,
+            hunk,
+            index,
+            line,
+            self.cx.app.settings.diff.word_marks,
+        );
         painter.galley(Pos2::new(left, rect.top()), galley, look.c.text);
         self.click(ui, rect, hunk, index, line.t);
     }
@@ -267,7 +315,15 @@ impl Lines<'_> {
             );
         }
         let text_left = rect.left() + NUMBER_WIDTH + SPLIT_BAR + 6.0;
-        let galley = code(ui, look, self.pane, hunk, index, line);
+        let galley = code(
+            ui,
+            look,
+            self.pane,
+            hunk,
+            index,
+            line,
+            self.cx.app.settings.diff.word_marks,
+        );
         painter.galley(Pos2::new(text_left, rect.top()), galley, c.text);
         self.click(ui, rect, hunk, index, line.t);
     }
@@ -610,6 +666,16 @@ enum Side {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_a_run_where_the_marks_are() {
+        assert_eq!(
+            super::split_at_marks(0..10, &[2..4, 8..12]),
+            [(0..2, false), (2..4, true), (4..8, false), (8..10, true)]
+        );
+        let before = vec![0..2, 3..4];
+        assert_eq!(super::split_at_marks(5..7, &before), [(5..7, false)]);
+    }
 
     #[test]
     fn counts_columns_like_the_screen_does() {

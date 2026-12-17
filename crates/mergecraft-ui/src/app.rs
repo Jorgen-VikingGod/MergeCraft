@@ -1,7 +1,7 @@
 //! Application state, messages and the update loop.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -111,7 +111,12 @@ pub struct DiffPane {
     pub hscroll: Cell<f32>,
     pub selection: BTreeSet<(usize, usize)>,
     pub anchor: Option<(usize, usize)>,
+    /// The words that changed in each hunk's lines, worked out when the hunk is first drawn.
+    pub word_marks: RefCell<HashMap<usize, Arc<WordMarks>>>,
 }
+
+/// The byte ranges of the words that changed, by line index within a hunk.
+pub type WordMarks = BTreeMap<usize, Vec<std::ops::Range<usize>>>;
 
 impl Default for DiffPane {
     fn default() -> Self {
@@ -134,6 +139,7 @@ impl Default for DiffPane {
             hscroll: Cell::new(0.0),
             selection: BTreeSet::new(),
             anchor: None,
+            word_marks: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -154,6 +160,23 @@ impl DiffPane {
         self.loading = false;
         self.selection.clear();
         self.anchor = None;
+        self.word_marks.get_mut().clear();
+    }
+
+    /// The words that changed in the lines of `hunk`, worked out once.
+    pub fn word_marks(&self, hunk: usize) -> Arc<WordMarks> {
+        let mut known = self.word_marks.borrow_mut();
+        known
+            .entry(hunk)
+            .or_insert_with(|| {
+                let lines = self
+                    .diff
+                    .as_ref()
+                    .and_then(|diff| diff.hunks.get(hunk))
+                    .map_or(&[][..], |hunk| hunk.lines.as_slice());
+                Arc::new(logic::word_marks(lines))
+            })
+            .clone()
     }
 
     /// Stops the read under way, if any; its git process ends with it.
@@ -166,6 +189,7 @@ impl DiffPane {
 
     pub fn rebuild_rows(&mut self, split: bool) {
         self.rows.clear();
+        self.word_marks.get_mut().clear();
         self.layout.get_mut().0 = -1.0;
         self.max_cols.set(None);
         self.hscroll.set(0.0);
@@ -1404,6 +1428,7 @@ pub enum Message {
     SetIgnoreBlankLines(bool),
     SetDiffAlgorithm(DiffAlgorithm),
     SetSyntax(bool),
+    SetWordMarks(bool),
     SetLogLimit(String),
     SetFetchOnOpen(bool),
     SetConflictCheck(bool),
@@ -3324,6 +3349,11 @@ impl App {
                 self.settings.diff.algorithm = value;
                 self.save_settings();
                 self.reload_diffs()
+            }
+            Message::SetWordMarks(value) => {
+                self.settings.diff.word_marks = value;
+                self.save_settings();
+                Task::none()
             }
             Message::SetSyntax(value) => {
                 self.settings.diff.syntax_highlight = value;

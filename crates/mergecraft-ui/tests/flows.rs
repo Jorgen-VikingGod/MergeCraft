@@ -1356,6 +1356,25 @@ async fn diff_options_leave_out_whitespace_and_stop_line_staging() {
 }
 
 #[tokio::test]
+async fn the_words_that_changed_in_a_line_are_marked() {
+    let f = empty_fixture();
+    f.commit("a.txt", "let total = 1;\n", "first");
+    f.write("a.txt", "let total = 2;\n");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    let pane = &app.current().unwrap().changes_pane;
+    let lines = &pane.diff.as_ref().unwrap().hunks[0].lines;
+    let marks = pane.word_marks(0);
+    let marked = |index: usize| &lines[index].text[marks[&index][0].clone()];
+    assert_eq!((marked(0), marked(1)), ("1", "2"));
+    assert!(app.settings.diff.word_marks, "on by default");
+    drive(&mut app, Message::SetWordMarks(false)).await;
+    app.flush_settings();
+    let saved = mergecraft_ui::settings::Settings::load(&f.root.join("config"));
+    assert!(!saved.diff.word_marks);
+}
+
+#[tokio::test]
 async fn pull_and_rebase_remember_the_last_choice() {
     let f = fixture();
     let remote = f.root.join("remote.git");

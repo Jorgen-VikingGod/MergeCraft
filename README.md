@@ -67,10 +67,10 @@ Craft apps.
   the scroll bar), and its edge in the header drags. Each message starts with a block in its lane's
   colour, and a message or name cut off shows in full under the pointer.
 - **Commit details** with the signature's state for signed commits, and **diffs** per file: unified or
-  side by side, syntax highlighted; long lines scroll sideways, and each side of a side-by-side diff has
-  its own scroll bar. *Settings › Diffs* can leave out whitespace (at line ends, changes in amount, or
-  all of it) and blank lines, and choose git's line-matching algorithm (Myers, minimal, patience,
-  histogram).
+  side by side, syntax highlighted, with the words that changed within a line highlighted; long lines
+  scroll sideways, and each side of a side-by-side diff has its own scroll bar. *Settings › Diffs* can
+  leave out whitespace (at line ends, changes in amount, or all of it) and blank lines, and choose
+  git's line-matching algorithm (Myers, minimal, patience, histogram).
 - **Columns**: right-click the column header to choose author, date, commit and a Changes column (lines
   added and removed); drag the date and author columns' left edge to resize them.
 - **Hide or solo branches** with the eye and filter icons on a branch's row in the sidebar, or from its

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use mergecraft_core::model::{ConflictChunk, Operation, OperationSides, Remote, Status};
+use mergecraft_core::model::{ConflictChunk, DiffLine, Operation, OperationSides, Remote, Status};
 
 use crate::i18n::{tr, trf};
 
@@ -388,6 +388,128 @@ pub fn split_upstream(
 
 /// Pairs removed and added runs; context lines appear on both sides.
 /// Items are line indices within a hunk.
+/// Byte ranges of a line.
+type Spans = Vec<std::ops::Range<usize>>;
+
+/// The pieces a line is compared in: runs of letters, digits and `_`, runs of whitespace, and
+/// each other character on its own.
+fn words(text: &str) -> Vec<std::ops::Range<usize>> {
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
+    let mut pieces: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut last = None;
+    for (at, c) in text.char_indices() {
+        let kind = class(c);
+        match pieces.last_mut() {
+            Some(piece) if kind != 2 && last == Some(kind) => piece.end = at + c.len_utf8(),
+            _ => pieces.push(at..at + c.len_utf8()),
+        }
+        last = Some(kind);
+    }
+    pieces
+}
+
+/// The most pieces a line may have to be compared word by word; longer ones are left as
+/// they are, as comparing them would take too long.
+const MAX_WORDS: usize = 400;
+
+/// What changed between an old and a new line, word by word: the byte ranges in each that
+/// the other doesn't have. `None` when the lines have too little in common for that to help.
+fn changed_words(old: &str, new: &str) -> Option<(Spans, Spans)> {
+    let (a, b) = (words(old), words(new));
+    if a.len() > MAX_WORDS || b.len() > MAX_WORDS {
+        return None;
+    }
+    let (a_text, b_text) = (|i: usize| &old[a[i].clone()], |j: usize| &new[b[j].clone()]);
+    // The longest run of pieces both have, in order (a table of common lengths from the end).
+    let (n, m) = (a.len(), b.len());
+    let mut common = vec![0u16; (n + 1) * (m + 1)];
+    let at = |i: usize, j: usize| i * (m + 1) + j;
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            common[at(i, j)] = if a_text(i) == b_text(j) {
+                common[at(i + 1, j + 1)] + 1
+            } else {
+                common[at(i + 1, j)].max(common[at(i, j + 1)])
+            };
+        }
+    }
+    let (mut kept_a, mut kept_b) = (vec![false; n], vec![false; m]);
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a_text(i) == b_text(j) {
+            kept_a[i] = true;
+            kept_b[j] = true;
+            i += 1;
+            j += 1;
+        } else if common[at(i + 1, j)] >= common[at(i, j + 1)] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    // Lines that share too little are simply different: marking nearly all of them says
+    // nothing the line's own colour doesn't.
+    // Whitespace (the indent, say) is no likeness.
+    let shared: usize = (0..n)
+        .filter(|i| kept_a[*i] && !a_text(*i).trim().is_empty())
+        .map(|i| a[i].len())
+        .sum();
+    if shared * 10 < old.trim().len().max(new.trim().len()) * 4 {
+        return None;
+    }
+    let ranges = |pieces: &[std::ops::Range<usize>], kept: &[bool]| {
+        let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+        for (piece, kept) in pieces.iter().zip(kept) {
+            if *kept {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if last.end == piece.start => last.end = piece.end,
+                _ => out.push(piece.clone()),
+            }
+        }
+        out
+    };
+    Some((ranges(&a, &kept_a), ranges(&b, &kept_b)))
+}
+
+/// The words that changed in a hunk's lines, by line index: each run of removed lines is
+/// compared, line by line, with the run of added lines right after it.
+pub fn word_marks(lines: &[DiffLine]) -> BTreeMap<usize, Vec<std::ops::Range<usize>>> {
+    let mut marks = BTreeMap::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let removed: Vec<usize> = (index..lines.len())
+            .take_while(|at| lines[*at].t == '-')
+            .collect();
+        let added: Vec<usize> = (index + removed.len()..lines.len())
+            .take_while(|at| lines[*at].t == '+')
+            .collect();
+        if removed.is_empty() || added.is_empty() {
+            index += removed.len().max(1);
+            continue;
+        }
+        for (old, new) in removed.iter().zip(&added) {
+            if let Some((old_marks, new_marks)) =
+                changed_words(&lines[*old].text, &lines[*new].text)
+            {
+                marks.insert(*old, old_marks);
+                marks.insert(*new, new_marks);
+            }
+        }
+        index += removed.len() + added.len();
+    }
+    marks
+}
+
 pub fn to_split(tags: &[char]) -> Vec<(Option<usize>, Option<usize>)> {
     let mut rows = Vec::new();
     let (mut removed, mut added) = (Vec::new(), Vec::new());
@@ -1536,6 +1658,54 @@ pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn changed_words_are_marked_in_both_lines() {
+        use mergecraft_core::model::DiffLine;
+        let line = |t, text: &str| DiffLine {
+            t,
+            text: text.into(),
+            old: None,
+            new: None,
+            raw: None,
+        };
+        let lines = [
+            line(' ', "fn main() {"),
+            line('-', "    let total = count + 1;"),
+            line('-', "    something else entirely"),
+            line('+', "    let total = count + 2;"),
+            line('+', "    完全に違う行です"),
+            line('+', "    an extra line"),
+        ];
+        let marks = super::word_marks(&lines);
+        let at = |index: usize| {
+            marks
+                .get(&index)
+                .map(|ranges| {
+                    ranges
+                        .iter()
+                        .map(|range| &lines[index].text[range.clone()])
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(at(1), ["1"]);
+        assert_eq!(at(3), ["2"]);
+        assert!(at(2).is_empty() && at(4).is_empty(), "nothing in common");
+        assert!(at(5).is_empty(), "no removed line to compare with");
+        assert!(at(0).is_empty(), "context");
+
+        // Sharing the indent and a word or two isn't enough.
+        let lines = [
+            line('-', "    println!(\"{total}\");"),
+            line('+', "    let shown = total * 10;"),
+        ];
+        assert!(super::word_marks(&lines).is_empty());
+
+        let lines = [line('-', "a(b, c)"), line('+', "a(b, d, c)")];
+        let marks = super::word_marks(&lines);
+        assert!(marks[&0].is_empty(), "nothing was taken out");
+        assert_eq!(&lines[1].text[marks[&1][0].clone()], "d, ");
+    }
 
     #[test]
     fn a_file_tree_puts_folders_first_and_joins_lone_folders() {
