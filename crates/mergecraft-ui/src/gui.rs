@@ -96,6 +96,8 @@ pub struct Shell {
     shot: Option<Shot>,
     /// When to see next whether a repository is due for its background fetch.
     next_fetch_check: std::time::Instant,
+    /// Whether the window had the focus last frame: getting it back reads the repository again.
+    focused: bool,
     /// What the craft-ui runtime is told before each frame (`craft.rs`).
     runtime_input: crate::craft::Runtime,
     /// The control server, when `MERGECRAFT_CONTROL_PORT` asks for one (craft-automation).
@@ -207,6 +209,7 @@ impl Shell {
                 ..Shown::default()
             },
             next_fetch_check: std::time::Instant::now(),
+            focused: true,
             runtime_input: crate::craft::Runtime::default(),
             control,
             bench,
@@ -605,6 +608,11 @@ impl eframe::App for Shell {
             self.handle(Message::Tick);
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        let focused = ctx.input(|input| input.focused);
+        if focused && !self.focused {
+            self.handle(Message::WindowFocused);
+        }
+        self.focused = focused;
         // Background fetches: the app decides which repositories are due; this only wakes it.
         if self.app.settings.history.auto_fetch_minutes > 0 {
             let now = std::time::Instant::now();

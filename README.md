@@ -117,7 +117,8 @@ Craft apps.
 - **Fetch, pull and push** with live progress: merge, rebase or fast-forward pulls, force with lease. When
   a push or pull fails, MergeCraft offers the way out (set the upstream, add a remote, push with lease).
 - **Background fetch** every few minutes (Settings › Repository; off by default), quiet and never
-  prompting.
+  prompting; coming back to the window also fetches the repository in view if its last fetch was more
+  than 15 seconds ago. The file lists are read again as soon as the window has the focus.
 - **Remotes**: add, edit (with a separate push URL), remove, prune; delete tags on one chosen remote;
   forget the saved passwords of a repository's remotes.
 - **Checkout with local changes** asks first: stash and reapply, bring them along, commit first, or put

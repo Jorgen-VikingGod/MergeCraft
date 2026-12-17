@@ -3521,6 +3521,48 @@ async fn repositories_are_fetched_in_the_background_when_due() {
 }
 
 #[tokio::test]
+async fn coming_back_to_the_window_reads_files_and_fetches() {
+    let f = fixture();
+    let remote = f.root.join("remote.git");
+    git(
+        &f.root,
+        &["clone", "-q", "--bare", &f.repo, remote.to_str().unwrap()],
+    );
+    f.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    let mut app = opened(&f, false).await;
+    let ago = |seconds| {
+        std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(seconds))
+            .unwrap()
+    };
+
+    // Saved in another program meanwhile: shows without waiting for the watcher.
+    f.write("elsewhere.txt", "new\n");
+    app.tabs[app.active].last_fetch = ago(60);
+    drive(&mut app, Message::WindowFocused).await;
+    let status = app.current().unwrap().status.as_ref().unwrap();
+    assert!(
+        status
+            .unstaged
+            .iter()
+            .any(|file| file.path == "elsewhere.txt"),
+        "{status:?}"
+    );
+    assert!(
+        f.git(&["branch", "-r"]).is_empty(),
+        "no fetch while background fetches are off"
+    );
+
+    drive(&mut app, Message::SetAutoFetch(5)).await;
+    app.tabs[app.active].last_fetch = ago(5);
+    drive(&mut app, Message::WindowFocused).await;
+    assert!(f.git(&["branch", "-r"]).is_empty(), "fetched a moment ago");
+    app.tabs[app.active].last_fetch = ago(20);
+    drive(&mut app, Message::WindowFocused).await;
+    assert!(f.git(&["branch", "-r"]).contains("origin/main"));
+}
+
+#[tokio::test]
 async fn a_shallow_clone_offers_to_fetch_more_history() {
     let f = fixture();
     let url = format!("file://{}", f.repo.replace('\\', "/"));

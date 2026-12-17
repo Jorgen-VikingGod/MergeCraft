@@ -33,6 +33,8 @@ pub const DIFF_HUNK_HEIGHT: f32 = 33.0;
 pub const BLAME_ROW_HEIGHT: f32 = 20.0;
 pub const REBASE_ROW_HEIGHT: f32 = 36.0;
 const SEARCH_LIMIT: usize = 500;
+/// Coming back to the window fetches a repository not fetched for this long.
+const FOCUS_FETCH_AFTER: Duration = Duration::from_secs(15);
 const FILE_HISTORY_LIMIT: usize = 1000;
 const REFLOG_LIMIT: usize = 500;
 
@@ -1482,6 +1484,8 @@ pub enum Message {
     SetAutoFetch(u32),
     /// Sent now and then by the window: fetches the repositories that are due.
     AutoFetchTick,
+    /// The window got the focus back: what changed meanwhile shows.
+    WindowFocused,
     /// A background fetch ended; `true` when something new came in.
     AutoFetched(String, Answer<bool>),
     /// Shows or hides a column of the history list.
@@ -3429,41 +3433,21 @@ impl App {
             }
             Message::AutoFetchTick => {
                 let minutes = self.settings.history.auto_fetch_minutes;
-                // Never while a command runs, or while the user is in the middle of an
-                // operation: the fetch would only get in the way.
-                if minutes == 0 || self.busy.is_some() {
-                    return Task::none();
-                }
                 let every = Duration::from_secs(u64::from(minutes) * 60);
-                let mut tasks = Vec::new();
-                for tab in &mut self.tabs {
-                    let operating = tab
-                        .status
-                        .as_ref()
-                        .is_some_and(|status| status.operation.is_some());
-                    if tab.fetching
-                        || operating
-                        || tab.refs.remotes.is_empty()
-                        || tab.last_fetch.elapsed() < every
-                    {
-                        continue;
+                self.background_fetch(every, false)
+            }
+            Message::WindowFocused => {
+                // The file lists at once, rather than when the watcher gets to them: a file
+                // saved in another program shows right away.
+                let status = match self.current() {
+                    Some(tab) => {
+                        let path = tab.path.clone();
+                        self.refresh(&path, Scope::Status)
                     }
-                    tab.fetching = true;
-                    let path = tab.path.clone();
-                    tasks.push(Task::perform(
-                        async move {
-                            let result = answer(
-                                mergecraft_core::runner::in_background(ops::fetch_background(
-                                    &path, true,
-                                ))
-                                .await,
-                            );
-                            (path, result)
-                        },
-                        |(path, result)| Message::AutoFetched(path, result),
-                    ));
-                }
-                Task::batch(tasks)
+                    None => Task::none(),
+                };
+                // And with background fetches on, what changed on the remote meanwhile.
+                Task::batch([status, self.background_fetch(FOCUS_FETCH_AFTER, true)])
             }
             Message::AutoFetched(path, result) => {
                 let Some(tab) = self.tab_mut(&path) else {
@@ -3950,6 +3934,44 @@ impl App {
     // ------------------------------------------------------------ loading
 
     /// Reads the repository open in a tab again, now or once the refresh running for it is done.
+    /// Fetches, quietly, each repository (or only the one in view) not fetched for `every`. Off
+    /// while background fetches are, while a command runs, or while the user is in the middle
+    /// of an operation: the fetch would only get in the way.
+    fn background_fetch(&mut self, every: Duration, only_current: bool) -> Task<Message> {
+        if self.settings.history.auto_fetch_minutes == 0 || self.busy.is_some() {
+            return Task::none();
+        }
+        let active = self.active;
+        let mut tasks = Vec::new();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let operating = tab
+                .status
+                .as_ref()
+                .is_some_and(|status| status.operation.is_some());
+            if (only_current && index != active)
+                || tab.fetching
+                || operating
+                || tab.refs.remotes.is_empty()
+                || tab.last_fetch.elapsed() < every
+            {
+                continue;
+            }
+            tab.fetching = true;
+            let path = tab.path.clone();
+            tasks.push(Task::perform(
+                async move {
+                    let result = answer(
+                        mergecraft_core::runner::in_background(ops::fetch_background(&path, true))
+                            .await,
+                    );
+                    (path, result)
+                },
+                |(path, result)| Message::AutoFetched(path, result),
+            ));
+        }
+        Task::batch(tasks)
+    }
+
     fn refresh(&mut self, path: &str, scope: Scope) -> Task<Message> {
         self.tab_mut(path)
             .and_then(|tab| tab.refreshes.request(scope))
