@@ -164,10 +164,16 @@ async fn log_and_detail() {
             path: "a.txt".into()
         }]
     );
-    let diff = queries::commit_diff(&f.repo, &detail.sha, "a.txt", None, 3, false)
-        .await
-        .unwrap()
-        .unwrap();
+    let diff = queries::commit_diff(
+        &f.repo,
+        &detail.sha,
+        "a.txt",
+        None,
+        &DiffOptions::with_context(3),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let added: Vec<_> = diff.hunks[0]
         .lines
         .iter()
@@ -203,10 +209,66 @@ async fn empty_repo() {
 }
 
 #[tokio::test]
+async fn diff_options_leave_out_whitespace_and_blank_lines() {
+    let f = Fixture::with_history();
+    f.commit("w.txt", "x = 1\ny = 2\nz = 3\n", "spaces");
+    // Space at a line's end, more space, no space, and a blank line at the end.
+    f.write("w.txt", "x = 1  \ny  =  2\nz=3\n\n");
+    let added = |options: DiffOptions| {
+        let repo = f.repo.clone();
+        async move {
+            let diff = queries::working_diff(&repo, "w.txt", false, &options, None)
+                .await
+                .unwrap();
+            diff.map(|diff| {
+                diff.hunks
+                    .iter()
+                    .flat_map(|hunk| &hunk.lines)
+                    .filter(|line| line.t == '+')
+                    .map(|line| line.text.clone())
+                    .collect::<Vec<_>>()
+            })
+        }
+    };
+    let with = |whitespace, ignore_blank_lines| DiffOptions {
+        whitespace,
+        ignore_blank_lines,
+        ..DiffOptions::with_context(0)
+    };
+    assert_eq!(
+        added(with(Whitespace::Show, false)).await.unwrap(),
+        ["x = 1  ", "y  =  2", "z=3", ""]
+    );
+    assert_eq!(
+        added(with(Whitespace::AtLineEnd, false)).await.unwrap(),
+        ["y  =  2", "z=3", ""]
+    );
+    assert_eq!(
+        added(with(Whitespace::Amount, false)).await.unwrap(),
+        ["z=3", ""]
+    );
+    assert_eq!(added(with(Whitespace::All, false)).await.unwrap(), [""]);
+    assert_eq!(added(with(Whitespace::All, true)).await, None);
+    // Each algorithm is one git understands.
+    for algorithm in [
+        DiffAlgorithm::Myers,
+        DiffAlgorithm::Minimal,
+        DiffAlgorithm::Patience,
+        DiffAlgorithm::Histogram,
+    ] {
+        let options = DiffOptions {
+            algorithm,
+            ..DiffOptions::with_context(0)
+        };
+        assert_eq!(added(options).await.unwrap().len(), 4);
+    }
+}
+
+#[tokio::test]
 async fn stage_lines_and_commit() {
     let f = Fixture::with_history();
     f.write("a.txt", "ONE\ntwo\nthree\nfour\nfive\n");
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 0, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(0), None)
         .await
         .unwrap()
         .unwrap();
@@ -215,7 +277,7 @@ async fn stage_lines_and_commit() {
     ops::apply_selection(&f.repo, "a.txt", "stage", &whole(1), 0)
         .await
         .unwrap();
-    let staged = queries::working_diff(&f.repo, "a.txt", true, 3, false, None)
+    let staged = queries::working_diff(&f.repo, "a.txt", true, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -228,7 +290,7 @@ async fn stage_lines_and_commit() {
     assert_eq!(changed, ["five"]);
 
     // Stage just the "+ONE" line of the first hunk, leaving "-one" unstaged.
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -243,7 +305,7 @@ async fn stage_lines_and_commit() {
     );
 
     // Unstage it again.
-    let staged = queries::working_diff(&f.repo, "a.txt", true, 3, false, None)
+    let staged = queries::working_diff(&f.repo, "a.txt", true, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -274,7 +336,7 @@ async fn discard_lines_and_files() {
     let f = Fixture::with_history();
     f.write("a.txt", "one\ntwo\nthree\nfour\nextra1\nextra2\n");
     f.write("new.txt", "new\n");
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -368,7 +430,7 @@ async fn a_backup_never_overwrites_later_work() {
 async fn discarded_lines_can_be_put_back() {
     let f = Fixture::with_history();
     f.write("a.txt", "one\ntwo\nthree\nfour\nextra1\nextra2\n");
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -443,7 +505,7 @@ async fn backups_from_before_the_rename_can_be_put_back() {
 async fn untracked_diff_and_stage() {
     let f = Fixture::empty();
     f.write("n.txt", "hello\n");
-    let diff = queries::working_diff(&f.repo, "n.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "n.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -538,10 +600,17 @@ async fn clicking_a_commit_starts_few_git_processes() {
         let detail = queries::commit_detail(&f.repo, &sha).await.unwrap();
         assert_eq!(detail.parents, std::slice::from_ref(&parent));
         let file = &detail.files[0];
-        queries::commit_diff_from(&f.repo, Some(&parent), &sha, &file.path, None, 3, false)
-            .await
-            .unwrap()
-            .unwrap();
+        queries::commit_diff_from(
+            &f.repo,
+            Some(&parent),
+            &sha,
+            &file.path,
+            None,
+            &DiffOptions::with_context(3),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     })
     .await;
     // One for the commit with its files and signature, one for the diff.
@@ -566,8 +635,7 @@ async fn a_merge_lists_its_files_against_the_first_parent() {
         &detail.sha,
         "b.txt",
         None,
-        3,
-        false,
+        &DiffOptions::with_context(3),
     )
     .await
     .unwrap()
@@ -587,10 +655,17 @@ async fn a_root_commit_and_a_rename_are_read_in_one_go() {
     let detail = queries::commit_detail(&f.repo, &root).await.unwrap();
     assert!(detail.parents.is_empty());
     assert_eq!(detail.files[0].status, "A");
-    let diff = queries::commit_diff_from(&f.repo, None, &root, "a.txt", None, 3, false)
-        .await
-        .unwrap()
-        .unwrap();
+    let diff = queries::commit_diff_from(
+        &f.repo,
+        None,
+        &root,
+        "a.txt",
+        None,
+        &DiffOptions::with_context(3),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(diff.hunks[0].lines.len(), 3);
     f.git(&["mv", "a.txt", "renamed.txt"]);
     f.git(&["commit", "-q", "-m", "rename"]);
@@ -617,10 +692,16 @@ async fn an_untracked_file_is_read_from_disk() {
         runner::count_spawns(async { queries::untracked_file_diff(&f.repo, "new.txt") }).await;
     assert_eq!(spawns, 0);
     assert_eq!(diff.unwrap().unwrap().hunks[0].lines[0].text, "hello");
-    let through_git = queries::working_diff(&f.repo, "new.txt", false, 3, false, None)
-        .await
-        .unwrap()
-        .unwrap();
+    let through_git = queries::working_diff(
+        &f.repo,
+        "new.txt",
+        false,
+        &DiffOptions::with_context(3),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(through_git.hunks[0].lines[0].text, "hello");
     assert!(queries::untracked_file_diff(&f.repo, "../outside.txt").is_err());
 }
@@ -1425,7 +1506,7 @@ async fn partial_staging_keeps_non_utf8_bytes_exact() {
         "l.txt",
         b"Gr\xfc\xdfe\nZWEI\ndrei\nvier\nf\xfcnf\nsechs\nsieben\nacht\nK\xd6LN\n".as_slice(),
     );
-    let diff = queries::working_diff(&f.repo, "l.txt", false, 1, false, None)
+    let diff = queries::working_diff(&f.repo, "l.txt", false, &DiffOptions::with_context(1), None)
         .await
         .unwrap()
         .unwrap();
@@ -1444,7 +1525,7 @@ async fn partial_staging_keeps_non_utf8_bytes_exact() {
 async fn partial_staging_works_at_context_zero() {
     let f = Fixture::with_history();
     f.write("a.txt", "one\nTWO\nTWO-B\nthree\n");
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 0, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(0), None)
         .await
         .unwrap()
         .unwrap();
@@ -1516,10 +1597,16 @@ async fn sha256_repositories_work() {
         .await
         .unwrap();
     assert_eq!(paths(&detail.files), ["a.txt"]);
-    let diff = queries::commit_diff(repo, &log.commits[0].sha, "a.txt", None, 3, false)
-        .await
-        .unwrap()
-        .unwrap();
+    let diff = queries::commit_diff(
+        repo,
+        &log.commits[0].sha,
+        "a.txt",
+        None,
+        &DiffOptions::with_context(3),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(diff.status, "A");
 }
 
@@ -1681,7 +1768,7 @@ fn crlf_fixture() -> Fixture {
 async fn staging_a_line_works_with_crlf_checkouts() {
     let f = crlf_fixture();
     f.write("a.txt", "one\r\nTWO\r\nthree\r\nfour\r\nfive\r\n");
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -1709,7 +1796,7 @@ async fn discarding_a_line_keeps_crlf_line_endings() {
         "a.txt",
         "one\r\ntwo\r\nthree\r\nfour\r\nextra1\r\nextra2\r\n",
     );
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();
@@ -2344,7 +2431,7 @@ async fn stashing_one_hunk_keeps_the_rest_and_applies_back() {
         .replace("line 2\n", "line 2 changed\n")
         .replace("line 18\n", "line 18 changed\n");
     f.write("a.txt", &changed);
-    let diff = queries::working_diff(&f.repo, "a.txt", false, 3, false, None)
+    let diff = queries::working_diff(&f.repo, "a.txt", false, &DiffOptions::with_context(3), None)
         .await
         .unwrap()
         .unwrap();

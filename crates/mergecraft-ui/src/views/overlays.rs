@@ -5,7 +5,8 @@ use egui::{
     vec2,
 };
 use mergecraft_core::model::{
-    BlameLine, CleanupCandidate, Commit, ConflictChunk, DiscardBackup, LfsLock, ReflogEntry,
+    BlameLine, CleanupCandidate, Commit, ConflictChunk, DiffAlgorithm, DiscardBackup, LfsLock,
+    ReflogEntry, Whitespace,
 };
 
 use super::widgets::{
@@ -2075,14 +2076,46 @@ fn settings_diffs(ui: &mut Ui, cx: &Cx) {
                 cx.send(Message::SetContext(lines.to_string()));
             }
             ui.end_row();
+            let options = values.diff.options();
+            ui.label(tr("Whitespace"));
+            let spaces = [
+                (Whitespace::Show, "Show all changes"),
+                (Whitespace::AtLineEnd, "Ignore at line ends"),
+                (Whitespace::Amount, "Ignore changes in amount"),
+                (Whitespace::All, "Ignore all whitespace"),
+            ];
+            if let Some(chosen) = pick(ui, "whitespace", &spaces, options.whitespace) {
+                cx.send(Message::SetWhitespace(chosen));
+            }
+            ui.end_row();
+            ui.label(tr("Line matching"));
+            let algorithms = [
+                (DiffAlgorithm::Default, "Git's default"),
+                (DiffAlgorithm::Myers, "Myers"),
+                (DiffAlgorithm::Minimal, "Minimal"),
+                (DiffAlgorithm::Patience, "Patience"),
+                (DiffAlgorithm::Histogram, "Histogram"),
+            ];
+            if let Some(chosen) = pick(ui, "algorithm", &algorithms, options.algorithm) {
+                cx.send(Message::SetDiffAlgorithm(chosen));
+            }
+            ui.end_row();
         });
     if let Some(on) = check(
         ui,
-        values.diff.ignore_whitespace,
-        "Ignore whitespace changes",
+        values.diff.ignore_blank_lines,
+        "Ignore changes to blank lines",
         true,
     ) {
-        cx.send(Message::SetIgnoreWhitespace(on));
+        cx.send(Message::SetIgnoreBlankLines(on));
+    }
+    if !values.diff.options().exact() {
+        muted(
+            ui,
+            look,
+            tr("Lines can't be staged or discarded one by one while changes are left out."),
+            12.0,
+        );
     }
     if let Some(on) = check(
         ui,
@@ -2092,6 +2125,22 @@ fn settings_diffs(ui: &mut Ui, cx: &Cx) {
     ) {
         cx.send(Message::SetSyntax(on));
     }
+}
+
+/// A drop-down of settings values, each with its English label.
+fn pick<T: Copy + PartialEq>(ui: &mut Ui, id: &str, options: &[(T, &str)], value: T) -> Option<T> {
+    let labels: Vec<(String, String)> = options
+        .iter()
+        .enumerate()
+        .map(|(index, (_, label))| (index.to_string(), tr(label).to_owned()))
+        .collect();
+    let at = options
+        .iter()
+        .position(|(candidate, _)| *candidate == value);
+    let chosen = choice(ui, id, &labels, &at.unwrap_or(0).to_string(), 210.0)?;
+    options
+        .get(chosen.parse::<usize>().ok()?)
+        .map(|(value, _)| *value)
 }
 
 fn settings_tools(ui: &mut Ui, cx: &Cx) {

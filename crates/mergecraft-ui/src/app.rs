@@ -222,8 +222,7 @@ pub struct DiffKey {
     sha: String,
     path: String,
     orig: Option<String>,
-    context: i64,
-    ignore_whitespace: bool,
+    options: DiffOptions,
 }
 
 pub enum DiffRequest {
@@ -254,7 +253,7 @@ pub enum DiffRequest {
 impl DiffRequest {
     /// The key a diff is cached under; `None` for one that can change (the working tree, or
     /// refs that can move).
-    fn cache_key(&self, context: i64, ignore_whitespace: bool) -> Option<DiffKey> {
+    fn cache_key(&self, options: DiffOptions) -> Option<DiffKey> {
         match self {
             Self::Commit {
                 sha,
@@ -266,8 +265,7 @@ impl DiffRequest {
                 sha: sha.clone(),
                 path: path.clone(),
                 orig: orig.clone(),
-                context,
-                ignore_whitespace,
+                options,
             }),
             _ => None,
         }
@@ -1402,7 +1400,9 @@ pub enum Message {
     /// Open or close a folder of a file list shown as a tree.
     ToggleFolder(Listing, String),
     SetContext(String),
-    SetIgnoreWhitespace(bool),
+    SetWhitespace(Whitespace),
+    SetIgnoreBlankLines(bool),
+    SetDiffAlgorithm(DiffAlgorithm),
     SetSyntax(bool),
     SetLogLimit(String),
     SetFetchOnOpen(bool),
@@ -3310,8 +3310,18 @@ impl App {
                 self.save_settings();
                 self.reload_diffs()
             }
-            Message::SetIgnoreWhitespace(value) => {
-                self.settings.diff.ignore_whitespace = value;
+            Message::SetWhitespace(value) => {
+                self.settings.diff.set_whitespace(value);
+                self.save_settings();
+                self.reload_diffs()
+            }
+            Message::SetIgnoreBlankLines(value) => {
+                self.settings.diff.ignore_blank_lines = value;
+                self.save_settings();
+                self.reload_diffs()
+            }
+            Message::SetDiffAlgorithm(value) => {
+                self.settings.diff.algorithm = value;
                 self.save_settings();
                 self.reload_diffs()
             }
@@ -4456,11 +4466,8 @@ impl App {
     }
 
     fn load_diff(&mut self, repo: &str, key: PaneKey, request: DiffRequest) -> Task<Message> {
-        let (context, ignore_ws) = (
-            self.settings.diff.context,
-            self.settings.diff.ignore_whitespace,
-        );
-        let cache_key = request.cache_key(context, ignore_ws);
+        let options = self.settings.diff.options();
+        let cache_key = request.cache_key(options);
         let cached = cache_key.as_ref().and_then(|cache_key| {
             (key != PaneKey::Overlay)
                 .then(|| self.tab_mut(repo)?.diffs.get(cache_key))
@@ -4500,32 +4507,14 @@ impl App {
                     DiffRequest::Working {
                         path, staged, orig, ..
                     } => {
-                        queries::working_diff(
-                            &repo,
-                            &path,
-                            staged,
-                            context,
-                            ignore_ws,
-                            orig.as_deref(),
-                        )
-                        .await
+                        queries::working_diff(&repo, &path, staged, &options, orig.as_deref()).await
                     }
                     DiffRequest::Commit {
                         sha,
                         base: Base::Lookup,
                         path,
                         orig,
-                    } => {
-                        queries::commit_diff(
-                            &repo,
-                            &sha,
-                            &path,
-                            orig.as_deref(),
-                            context,
-                            ignore_ws,
-                        )
-                        .await
-                    }
+                    } => queries::commit_diff(&repo, &sha, &path, orig.as_deref(), &options).await,
                     DiffRequest::Commit {
                         sha,
                         base,
@@ -4542,16 +4531,15 @@ impl App {
                             &sha,
                             &path,
                             orig.as_deref(),
-                            context,
-                            ignore_ws,
+                            &options,
                         )
                         .await
                     }
                     DiffRequest::Compare { base, target, path } => {
-                        queries::range_diff(&repo, &base, &target, &path, context).await
+                        queries::range_diff(&repo, &base, &target, &path, options.context).await
                     }
                     DiffRequest::Stash { name, path } => {
-                        queries::stash_diff(&repo, &name, &path, context).await
+                        queries::stash_diff(&repo, &name, &path, options.context).await
                     }
                 };
                 (repo, answer(result.map(|diff| diff.map(Arc::new))))

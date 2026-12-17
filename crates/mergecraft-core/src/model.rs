@@ -436,6 +436,81 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
+/// What a diff leaves out of whitespace changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Whitespace {
+    /// Every change shows.
+    #[default]
+    Show,
+    /// Changes at the ends of lines are left out (`--ignore-space-at-eol`).
+    AtLineEnd,
+    /// Changes in the amount of whitespace are left out (`-b`).
+    Amount,
+    /// Lines that differ only in whitespace are the same (`-w`).
+    All,
+}
+
+/// How git matches the lines of two versions (`--diff-algorithm`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiffAlgorithm {
+    /// Whatever git is set up to use (`diff.algorithm`), Myers if nothing.
+    #[default]
+    Default,
+    Myers,
+    Minimal,
+    Patience,
+    Histogram,
+}
+
+impl DiffAlgorithm {
+    /// The value of `--diff-algorithm`; `None` leaves it to git.
+    pub fn flag(self) -> Option<&'static str> {
+        match self {
+            Self::Default => None,
+            Self::Myers => Some("myers"),
+            Self::Minimal => Some("minimal"),
+            Self::Patience => Some("patience"),
+            Self::Histogram => Some("histogram"),
+        }
+    }
+}
+
+/// How a diff is read: lines of context, whitespace and the line-matching algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DiffOptions {
+    pub context: i64,
+    pub whitespace: Whitespace,
+    /// Changes made only of empty or whitespace-only lines are left out (`--ignore-blank-lines`).
+    pub ignore_blank_lines: bool,
+    pub algorithm: DiffAlgorithm,
+}
+
+impl Default for DiffOptions {
+    fn default() -> Self {
+        Self::with_context(3)
+    }
+}
+
+impl DiffOptions {
+    /// Git's diff with this many lines of context and nothing else changed.
+    pub fn with_context(context: i64) -> Self {
+        Self {
+            context,
+            whitespace: Whitespace::Show,
+            ignore_blank_lines: false,
+            algorithm: DiffAlgorithm::Default,
+        }
+    }
+
+    /// Whether the diff shows every change, so its lines can be staged or discarded: a diff
+    /// that leaves changes out doesn't match the file.
+    pub fn exact(&self) -> bool {
+        self.whitespace == Whitespace::Show && !self.ignore_blank_lines
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {

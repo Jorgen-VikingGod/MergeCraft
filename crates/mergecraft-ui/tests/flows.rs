@@ -7,7 +7,7 @@ use std::process::Command as Process;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use futures::StreamExt;
-use mergecraft_core::model::ToolTarget;
+use mergecraft_core::model::{DiffAlgorithm, ToolTarget, Whitespace};
 use mergecraft_core::runner::set_editor_exe;
 use mergecraft_core::store::RepoStore;
 use mergecraft_core::watcher::WatchEvent;
@@ -1321,6 +1321,38 @@ async fn settings_persist_and_change_the_diff() {
         std::slice::from_ref(&f.repo),
         "open tabs are remembered"
     );
+}
+
+#[tokio::test]
+async fn diff_options_leave_out_whitespace_and_stop_line_staging() {
+    let f = empty_fixture();
+    f.commit("a.txt", "one\ntwo\n", "first");
+    f.write("a.txt", "one  \ntwo\n");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    let has_diff = |app: &App| app.current().unwrap().changes_pane.diff.is_some();
+    assert!(has_diff(&app), "a space at the end is a change");
+    drive(&mut app, Message::SetWhitespace(Whitespace::AtLineEnd)).await;
+    assert!(!has_diff(&app), "left out at line ends");
+    assert!(
+        !app.settings.diff.options().exact(),
+        "lines can't be staged"
+    );
+    drive(&mut app, Message::SetWhitespace(Whitespace::Show)).await;
+    assert!(has_diff(&app));
+    drive(
+        &mut app,
+        Message::SetDiffAlgorithm(DiffAlgorithm::Histogram),
+    )
+    .await;
+    drive(&mut app, Message::SetIgnoreBlankLines(true)).await;
+    assert!(has_diff(&app), "not a blank line");
+
+    app.flush_settings();
+    let saved = mergecraft_ui::settings::Settings::load(&f.root.join("config"));
+    assert_eq!(saved.diff.algorithm, DiffAlgorithm::Histogram);
+    assert!(saved.diff.ignore_blank_lines);
+    assert_eq!(saved.diff.whitespace, Whitespace::Show);
 }
 
 #[tokio::test]

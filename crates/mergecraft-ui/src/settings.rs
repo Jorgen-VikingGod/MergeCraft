@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
 use craft_settings::{LegacyFile, Location, OpenOptions, SettingsStore};
+use mergecraft_core::model::{DiffAlgorithm, DiffOptions, Whitespace};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -190,6 +191,12 @@ impl Default for Appearance {
 #[serde(default)]
 pub struct Diff {
     pub context: i64,
+    pub whitespace: Whitespace,
+    pub ignore_blank_lines: bool,
+    pub algorithm: DiffAlgorithm,
+    /// The single switch of versions up to 0.9: whitespace ignored entirely. Read as
+    /// `Whitespace::All`, and dropped once whitespace is chosen again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ignore_whitespace: bool,
     pub split: bool,
     pub syntax_highlight: bool,
@@ -199,10 +206,34 @@ impl Default for Diff {
     fn default() -> Self {
         Self {
             context: 3,
+            whitespace: Whitespace::Show,
+            ignore_blank_lines: false,
+            algorithm: DiffAlgorithm::Default,
             ignore_whitespace: false,
             split: false,
             syntax_highlight: true,
         }
+    }
+}
+
+impl Diff {
+    /// How diffs are read.
+    pub fn options(&self) -> DiffOptions {
+        DiffOptions {
+            context: self.context,
+            whitespace: if self.ignore_whitespace {
+                Whitespace::All
+            } else {
+                self.whitespace
+            },
+            ignore_blank_lines: self.ignore_blank_lines,
+            algorithm: self.algorithm,
+        }
+    }
+
+    pub fn set_whitespace(&mut self, whitespace: Whitespace) {
+        self.whitespace = whitespace;
+        self.ignore_whitespace = false;
     }
 }
 
@@ -432,6 +463,7 @@ fn parse_old(bytes: &[u8]) -> Result<Settings, String> {
             ignore_whitespace: old.ignore_whitespace,
             split: old.diff_split,
             syntax_highlight: old.syntax_highlight,
+            ..Diff::default()
         },
         history: History {
             log_limit: old.log_limit,
@@ -640,6 +672,26 @@ mod tests {
         assert_eq!(settings.diff.context, 9);
         assert_eq!(settings.session.tabs, ["/tmp/a"]);
         assert!(old.exists(), "the old file stays for an older build");
+    }
+
+    #[test]
+    fn the_old_whitespace_switch_still_ignores_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[diff]\ncontext = 3\nignore_whitespace = true\n",
+        )
+        .unwrap();
+        let mut settings = Settings::load(dir.path());
+        assert_eq!(settings.diff.options().whitespace, Whitespace::All);
+        settings.diff.set_whitespace(Whitespace::AtLineEnd);
+        settings.diff.algorithm = DiffAlgorithm::Histogram;
+        settings.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!text.contains("ignore_whitespace"), "{text}");
+        let options = Settings::load(dir.path()).diff.options();
+        assert_eq!(options.whitespace, Whitespace::AtLineEnd);
+        assert_eq!(options.algorithm, DiffAlgorithm::Histogram);
     }
 
     #[test]

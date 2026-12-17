@@ -167,7 +167,14 @@ pub async fn apply_selection(
     let lock = repo_lock(repo);
     let _guard = lock.lock().await;
     let staged = mode == "unstage";
-    let Some(file_diff) = queries::working_diff(repo, path, staged, context, false, None).await?
+    let Some(file_diff) = queries::working_diff(
+        repo,
+        path,
+        staged,
+        &DiffOptions::with_context(context),
+        None,
+    )
+    .await?
     else {
         return invalid("No changes to apply for this file");
     };
@@ -424,7 +431,8 @@ pub async fn stash_selection(
     if status.staged.iter().any(|entry| entry.path == path) {
         return invalid("This file has staged changes: unstage it, or stash the whole file");
     }
-    let Some(file_diff) = queries::working_diff(repo, path, false, context, false, None).await?
+    let Some(file_diff) =
+        queries::working_diff(repo, path, false, &DiffOptions::with_context(context), None).await?
     else {
         return invalid("No changes to stash in this file");
     };
@@ -556,7 +564,9 @@ pub async fn revert_selection(
 ) -> Result<OpResult> {
     let lock = repo_lock(repo);
     let _guard = lock.lock().await;
-    let Some(file_diff) = queries::commit_diff(repo, sha, path, None, context, false).await? else {
+    let Some(file_diff) =
+        queries::commit_diff(repo, sha, path, None, &DiffOptions::with_context(context)).await?
+    else {
         return invalid("This commit doesn't change that file");
     };
     if file_diff.binary {

@@ -405,7 +405,6 @@ Ignore all “*{extension}” files	Alle „*{extension}“-Dateien ignorieren	I
 Ignore editor settings and system files	Editor-Einstellungen und Systemdateien ignorieren	Ignorer les réglages d’éditeur et les fichiers système	Ignorar los ajustes del editor y los archivos del sistema
 Ignore folder “{dir}”	Ordner „{dir}“ ignorieren	Ignorer le dossier « {dir} »	Ignorar la carpeta «{dir}»
 Ignore what this language's tools make	Ignorieren, was die Werkzeuge dieser Sprache erzeugen	Ignorer ce que produisent les outils de ce langage	Ignorar lo que generan las herramientas de este lenguaje
-Ignore whitespace changes	Leerraum-Änderungen ignorieren	Ignorer les modifications d’espaces	Ignorar cambios de espacios
 Ignore {count} files	{count} Dateien ignorieren	Ignorer {count} fichiers	Ignorar {count} archivos
 Ignore “{path}”	„{path}“ ignorieren	Ignorer « {path} »	Ignorar «{path}»
 in 1 hour	in 1 Stunde	dans 1 heure	dentro de 1 hora
@@ -445,7 +444,6 @@ LFS no longer stores new {pattern} files; commit .gitattributes to keep it	LFS s
 LFS stores {pattern} from now on; commit .gitattributes to keep it	LFS speichert ab jetzt {pattern}; committe .gitattributes, damit es so bleibt	LFS stocke désormais {pattern} ; validez .gitattributes pour le garder	LFS guarda {pattern} a partir de ahora; haz commit de .gitattributes para mantenerlo
 Light	Hell	Clair	Claro
 Line endings	Zeilenenden	Fins de ligne	Finales de línea
-Line staging is disabled while “Ignore whitespace” is on.	Zeilenweises Vormerken ist aus, solange „Leerraum ignorieren“ an ist.	L’indexation par ligne est désactivée tant que « Ignorer les espaces » est activé.	Preparar líneas está desactivado mientras «Ignorar espacios» esté activado.
 Live refresh stopped for {path}	Automatisches Aktualisieren für {path} beendet	Actualisation automatique arrêtée pour {path}	Actualización automática detenida para {path}
 Load more commits	Weitere Commits laden	Charger plus de commits	Cargar más commits
 Loading commit message…	Commit-Nachricht wird geladen…	Chargement du message de commit…	Cargando el mensaje del commit…
@@ -713,7 +711,6 @@ Revert {lines}	{lines} zurücknehmen	Annuler {lines}	Revertir {lines}
 Reverted in {path}; the change is uncommitted	In {path} zurückgenommen; die Änderung ist noch nicht committet	Annulé dans {path} ; la modification n’est pas encore validée	Revertido en {path}; el cambio aún no tiene commit
 Reverting	Wird rückgängig gemacht	Annulation (revert)	Revirtiendo
 Reverting lines	Zeilen werden zurückgenommen	Annulation des lignes	Revirtiendo líneas
-Reverting lines is disabled while “Ignore whitespace” is on.	Zeilen zurücknehmen ist deaktiviert, solange „Leerraum ignorieren“ an ist.	L’annulation de lignes est désactivée tant que « Ignorer les espaces » est activé.	Revertir líneas está desactivado mientras «Ignorar espacios» esté activado.
 Reverting {theirs} on {ours}	{theirs} wird auf {ours} rückgängig gemacht	Annulation de {theirs} sur {ours}	Revirtiendo {theirs} en {ours}
 Reword	Umformulieren	Reformuler	Reformular
 Reworded commits need a message.	Umformulierte Commits brauchen eine Nachricht.	Les commits reformulés ont besoin d’un message.	Los commits reformulados necesitan un mensaje.
@@ -1153,3 +1150,18 @@ Couldn't start the update ({error})	Das Update konnte nicht starten ({error})	Im
 Save or close your open work first; the update restarts the app.	Speichere oder schließe zuerst deine offene Arbeit; das Update startet die App neu.	Enregistrez ou fermez d’abord votre travail en cours ; la mise à jour redémarre l’application.	Guarda o cierra primero tu trabajo abierto; la actualización reinicia la aplicación.
 The update failed unexpectedly.	Das Update ist unerwartet fehlgeschlagen.	La mise à jour a échoué de manière inattendue.	La actualización falló de forma inesperada.
 The update stopped unexpectedly.	Das Update wurde unerwartet abgebrochen.	La mise à jour s’est arrêtée de manière inattendue.	La actualización se detuvo de forma inesperada.
+Whitespace	Leerraum	Espaces	Espacios
+Show all changes	Alle Änderungen zeigen	Afficher toutes les modifications	Mostrar todos los cambios
+Ignore at line ends	Am Zeilenende ignorieren	Ignorer en fin de ligne	Ignorar al final de línea
+Ignore changes in amount	Änderungen der Menge ignorieren	Ignorer les changements de quantité	Ignorar cambios de cantidad
+Ignore all whitespace	Leerraum ganz ignorieren	Ignorer tous les espaces	Ignorar todos los espacios
+Line matching	Zeilenabgleich	Appariement des lignes	Emparejamiento de líneas
+Git's default	Vorgabe von Git	Valeur par défaut de Git	Predeterminado de Git
+Myers	Myers	Myers	Myers
+Minimal	Minimal	Minimal	Mínimo
+Patience	Patience	Patience	Patience
+Histogram	Histogram	Histogram	Histogram
+Ignore changes to blank lines	Änderungen an Leerzeilen ignorieren	Ignorer les modifications de lignes vides	Ignorar cambios en líneas en blanco
+Lines can't be staged or discarded one by one while changes are left out.	Solange Änderungen ausgelassen werden, lassen sich Zeilen nicht einzeln vormerken oder verwerfen.	Tant que des modifications sont masquées, les lignes ne peuvent pas être indexées ni annulées une par une.	Mientras se omitan cambios, las líneas no se pueden preparar ni descartar una a una.
+Line staging is disabled while the diff leaves whitespace or blank lines out.	Zeilenweises Vormerken ist aus, solange der Diff Leerraum oder Leerzeilen auslässt.	L’indexation par ligne est désactivée tant que le diff masque des espaces ou des lignes vides.	Preparar líneas está desactivado mientras el diff omita espacios o líneas en blanco.
+Reverting lines is disabled while the diff leaves whitespace or blank lines out.	Zeilen zurücknehmen ist deaktiviert, solange der Diff Leerraum oder Leerzeilen auslässt.	L’annulation de lignes est désactivée tant que le diff masque des espaces ou des lignes vides.	Revertir líneas está desactivado mientras el diff omita espacios o líneas en blanco.

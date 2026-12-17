@@ -431,12 +431,12 @@ pub fn view(
         return;
     }
 
-    // Line staging can't work while the diff ignores whitespace: it wouldn't match the file.
-    // A commit's lines are only taken back for a file it modified.
+    // Line staging can't work while the diff leaves whitespace or blank lines out: it wouldn't
+    // match the file. A commit's lines are only taken back for a file it modified.
     let revert = stage_mode == Some("revert");
     let stage_mode = stage_mode.filter(|_| !revert || diff.status == "M");
     let selectable =
-        stage_mode.is_some() && !cx.app.settings.diff.ignore_whitespace && diff.status != "?";
+        stage_mode.is_some() && cx.app.settings.diff.options().exact() && diff.status != "?";
     let shown_mode = stage_mode.filter(|_| selectable);
     let note = if selectable && stage_mode == Some("revert") {
         Some(tr(
@@ -447,12 +447,14 @@ pub fn view(
             "Click lines to select them (Shift+click for a range), then stage or discard just those lines.",
         ))
     } else if revert {
-        stage_mode.map(|_| tr("Reverting lines is disabled while “Ignore whitespace” is on."))
+        stage_mode.map(|_| {
+            tr("Reverting lines is disabled while the diff leaves whitespace or blank lines out.")
+        })
     } else if stage_mode.is_some() {
         Some(if diff.status == "?" {
             tr("Untracked file: stage the whole file to include it.")
         } else {
-            tr("Line staging is disabled while “Ignore whitespace” is on.")
+            tr("Line staging is disabled while the diff leaves whitespace or blank lines out.")
         })
     } else {
         None
