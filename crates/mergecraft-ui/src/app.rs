@@ -1236,6 +1236,9 @@ pub struct App {
     /// Stops the running operation, when it's one that can safely stop.
     pub cancel: Option<Handle>,
     pub progress_line: String,
+    /// While taking a picture: the start of a repository path that the status bar blurs
+    /// (`MERGECRAFT_SHOT_HIDE`), so a picture doesn't show where it was taken.
+    pub hidden_path: Option<String>,
     pub cursor: Pos2,
     pub window: Vec2,
     pub modifiers: Modifiers,
@@ -1766,6 +1769,7 @@ impl App {
             busy: None,
             cancel: None,
             progress_line: String::new(),
+            hidden_path: None,
             cursor: Pos2::ZERO,
             modifiers: Modifiers::NONE,
             frame: craft_window::policy::Frame::Native,

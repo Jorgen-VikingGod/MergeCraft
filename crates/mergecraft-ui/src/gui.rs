@@ -194,6 +194,11 @@ impl Shell {
         // itself; Help › Check for updates… still does.
         let automatic =
             !cfg!(debug_assertions) && control.is_none() && bench.is_none() && shot.is_none();
+        if shot.is_some() {
+            app.hidden_path = std::env::var("MERGECRAFT_SHOT_HIDE")
+                .ok()
+                .filter(|hidden| !hidden.is_empty());
+        }
         let mut shell = Self {
             app,
             runtime,
