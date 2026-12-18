@@ -600,6 +600,59 @@ pub fn next_unresolved(choices: &[Option<Choice>], after: Option<usize>) -> Opti
         .or_else(|| (0..start.min(choices.len())).find(open))
 }
 
+/// How many unchanged lines "Show more unchanged lines" adds around each change.
+pub const MORE_LINES: i64 = 20;
+
+/// Whether a diff read with `context` lines around each change leaves unchanged lines out:
+/// above its first hunk, between hunks, or below its last one.
+pub fn hides_lines(hunks: &[mergecraft_core::model::Hunk], context: i64) -> bool {
+    let (Some(first), Some(last)) = (hunks.first(), hunks.last()) else {
+        return false;
+    };
+    if hunks.len() > 1 || first.old_start > 1 || first.new_start > 1 {
+        return true;
+    }
+    // A last hunk that ends in fewer unchanged lines than asked for reached the file's end,
+    // and so does one that ends in "No newline at end of file".
+    if last.lines.last().is_some_and(|line| line.t == '\\') {
+        return false;
+    }
+    let below = last
+        .lines
+        .iter()
+        .rev()
+        .take_while(|line| line.t == ' ')
+        .count();
+    i64::try_from(below).unwrap_or(i64::MAX) >= context
+}
+
+/// A hunk as a patch git can apply, with its file's header.
+pub fn hunk_patch(
+    old: Option<&str>,
+    new: Option<&str>,
+    hunk: &mergecraft_core::model::Hunk,
+) -> String {
+    let side = |path: Option<&str>, prefix: &str| {
+        path.map_or_else(|| "/dev/null".to_owned(), |path| format!("{prefix}{path}"))
+    };
+    let mut patch = format!(
+        "--- {}\n+++ {}\n{}\n",
+        side(old, "a/"),
+        side(new, "b/"),
+        hunk.header.trim_end()
+    );
+    for line in &hunk.lines {
+        let sign = if line.t == '\\' { "\\ " } else { "" };
+        let tag = if line.t == '\\' {
+            String::new()
+        } else {
+            line.t.to_string()
+        };
+        patch.push_str(&format!("{sign}{tag}{}\n", line.text));
+    }
+    patch
+}
+
 /// Pairs removed and added runs; context lines appear on both sides.
 /// Items are line indices within a hunk.
 pub fn to_split(tags: &[char]) -> Vec<(Option<usize>, Option<usize>)> {
@@ -1752,6 +1805,78 @@ pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hidden_lines_are_found_above_between_and_below() {
+        use mergecraft_core::model::{DiffLine, Hunk};
+        let hunk = |start, lines: &[char]| Hunk {
+            header: String::new(),
+            old_start: start,
+            old_lines: 0,
+            new_start: start,
+            new_lines: 0,
+            context: String::new(),
+            lines: lines
+                .iter()
+                .map(|t| DiffLine {
+                    t: *t,
+                    text: String::new(),
+                    old: None,
+                    new: None,
+                    raw: None,
+                })
+                .collect(),
+        };
+        assert!(!super::hides_lines(&[], 3));
+        assert!(super::hides_lines(&[hunk(4, &['+', ' '])], 3), "above");
+        assert!(
+            super::hides_lines(&[hunk(1, &['+']), hunk(9, &['+'])], 3),
+            "between"
+        );
+        assert!(
+            super::hides_lines(&[hunk(1, &['+', ' ', ' ', ' '])], 3),
+            "below"
+        );
+        assert!(
+            !super::hides_lines(&[hunk(1, &['+', ' ', ' '])], 3),
+            "to the end"
+        );
+        assert!(!super::hides_lines(
+            &[hunk(1, &['+', ' ', ' ', ' ', '\\'])],
+            3
+        ));
+    }
+
+    #[test]
+    fn a_hunk_becomes_a_patch() {
+        use mergecraft_core::model::{DiffLine, Hunk};
+        let line = |t, text: &str| DiffLine {
+            t,
+            text: text.into(),
+            old: None,
+            new: None,
+            raw: None,
+        };
+        let hunk = Hunk {
+            header: "@@ -1,2 +1,2 @@".into(),
+            old_start: 1,
+            old_lines: 2,
+            new_start: 1,
+            new_lines: 2,
+            context: String::new(),
+            lines: vec![
+                line(' ', "same"),
+                line('-', "old"),
+                line('+', "new"),
+                line('\\', "No newline at end of file"),
+            ],
+        };
+        assert_eq!(
+            super::hunk_patch(Some("a.txt"), Some("a.txt"), &hunk),
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n same\n-old\n+new\n\\ No newline at end of file\n"
+        );
+        assert!(super::hunk_patch(None, Some("n.txt"), &hunk).starts_with("--- /dev/null\n"));
+    }
+
     #[test]
     fn undo_and_redo_go_back_and_forth() {
         let mut stack = super::UndoStack::default();

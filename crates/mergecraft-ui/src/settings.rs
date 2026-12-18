@@ -202,6 +202,8 @@ pub struct Diff {
     pub syntax_highlight: bool,
     /// The words that changed within a changed line stand out.
     pub word_marks: bool,
+    /// The two sides of a side-by-side diff scroll together.
+    pub sync_scroll: bool,
 }
 
 impl Default for Diff {
@@ -215,6 +217,7 @@ impl Default for Diff {
             split: false,
             syntax_highlight: true,
             word_marks: true,
+            sync_scroll: true,
         }
     }
 }

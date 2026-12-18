@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use egui::{Color32, Image, Rect, Ui, Vec2};
 
-const PATHS: [(&str, &str); 44] = [
+const PATHS: [(&str, &str); 46] = [
     (
         "fetch",
         "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15",
@@ -119,6 +119,14 @@ const PATHS: [(&str, &str); 44] = [
     ("more", "M5 12h.01M12 12h.01M19 12h.01"),
     ("arrow-up", "M12 19V5M5 12l7-7 7 7"),
     ("arrow-down", "M12 5v14M19 12l-7 7-7-7"),
+    (
+        "unfold",
+        "M12 22v-6M12 8V2M4 12h16M15 19l-3 3-3-3M15 5l-3-3-3 3",
+    ),
+    (
+        "link",
+        "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+    ),
     ("menu", "M3 6h18M3 12h18M3 18h18"),
     ("list", "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"),
     (

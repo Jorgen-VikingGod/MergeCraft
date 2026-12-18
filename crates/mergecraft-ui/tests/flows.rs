@@ -498,6 +498,142 @@ async fn clicking_a_commit_selects_it_and_shows_its_details() {
 }
 
 #[tokio::test]
+async fn a_diff_lines_menu_stages_that_line_and_copies_the_hunk() {
+    let f = empty_fixture();
+    f.commit("a.txt", "one\ntwo\nthree\n", "first");
+    f.write("a.txt", "ONE\ntwo\nthree\nfour\n");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "a.txt".into()),
+    )
+    .await;
+    let (four, upper) = {
+        let pane = &app.current().unwrap().changes_pane;
+        let hunk = &pane.diff.as_ref().expect("the diff loaded").hunks[0];
+        let at = |text: &str| {
+            hunk.lines
+                .iter()
+                .position(|line| line.text == text)
+                .unwrap()
+        };
+        (at("four"), at("ONE"))
+    };
+    let key = mergecraft_ui::app::PaneKey::Changes;
+    drive(&mut app, Message::DiffLineClicked(key, 0, upper)).await;
+    let menu = |line| {
+        Message::OpenMenu(MenuRequest::Diff {
+            key,
+            hunk: 0,
+            line: Some(line),
+            mode: Some("stage"),
+            lines: true,
+        })
+    };
+    drive(&mut app, menu(four)).await;
+    let items = app.menu.as_ref().expect("the line's menu").items.clone();
+    let names = labels(&items);
+    for wanted in [
+        "Stage line",
+        "Stage 1 line",
+        "Stage hunk",
+        "Discard line",
+        "Stash hunk",
+        "Copy line",
+        "Copy hunk as patch",
+    ] {
+        assert!(
+            names.iter().any(|name| name == wanted),
+            "{wanted} in {names:?}"
+        );
+    }
+
+    // The patch is one git can apply to the index.
+    let Some(Some(Message::Copy(patch))) = find_entry(&items, "Copy hunk as patch") else {
+        panic!("the hunk is copied as text")
+    };
+    let file = f.path.join(".git").join("hunk.patch");
+    std::fs::write(&file, &patch).unwrap();
+    f.git(&["apply", "--cached", "--check", file.to_str().unwrap()]);
+    let Some(Some(Message::Copy(line))) = find_entry(&items, "Copy line") else {
+        panic!("the line is copied as text")
+    };
+    assert_eq!(line, "four");
+
+    // "Stage line" stages the clicked line, not the picked one.
+    let Some(Some(stage)) = find_entry(&items, "Stage line") else {
+        panic!("Stage line is offered")
+    };
+    drive(&mut app, stage).await;
+    assert_eq!(f.git(&["show", ":a.txt"]), "one\ntwo\nthree\nfour\n");
+
+    // A hunk header's menu has only the hunk's entries.
+    drive(
+        &mut app,
+        Message::OpenMenu(MenuRequest::Diff {
+            key,
+            hunk: 0,
+            line: None,
+            mode: Some("stage"),
+            lines: true,
+        }),
+    )
+    .await;
+    let names = labels(&app.menu.as_ref().expect("the hunk's menu").items);
+    assert!(
+        !names.iter().any(|name| name.ends_with(" line")),
+        "{names:?}"
+    );
+    assert!(names.iter().any(|name| name == "Discard hunk"), "{names:?}");
+}
+
+#[tokio::test]
+async fn more_unchanged_lines_around_a_change_until_the_whole_file_shows() {
+    let f = empty_fixture();
+    let text: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+    f.commit("a.txt", &text, "first");
+    f.commit("b.txt", &text, "second");
+    f.write("a.txt", &text.replace("line 30\n", "line thirty\n"));
+    f.write("b.txt", &text.replace("line 30\n", "line thirty\n"));
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "a.txt".into()),
+    )
+    .await;
+    let key = mergecraft_ui::app::PaneKey::Changes;
+    let shown = |app: &App| {
+        let pane = &app.current().unwrap().changes_pane;
+        let hunk = &pane.diff.as_ref().expect("the diff loaded").hunks[0];
+        let hides =
+            mergecraft_ui::logic::hides_lines(&pane.diff.as_ref().unwrap().hunks, pane.context);
+        (hunk.new_start, hunk.new_lines, hides)
+    };
+    assert_eq!(shown(&app), (27, 7, true));
+    drive(&mut app, Message::DiffMore(key)).await;
+    assert_eq!(shown(&app), (7, 47, true));
+    drive(&mut app, Message::DiffMore(key)).await;
+    assert_eq!(shown(&app), (1, 60, false), "the whole file");
+
+    // Lines staged from the longer hunk still land where they belong.
+    drive(&mut app, Message::HunkAction(0, "stage")).await;
+    assert_eq!(
+        f.git(&["show", ":a.txt"]),
+        text.replace("line 30\n", "line thirty\n")
+    );
+
+    // Another file starts again from the setting.
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "b.txt".into()),
+    )
+    .await;
+    assert_eq!(shown(&app), (27, 7, true));
+}
+
+#[tokio::test]
 async fn staging_single_lines_then_committing() {
     let f = empty_fixture();
     f.commit("a.txt", "one\ntwo\nthree\n", "first");
@@ -2454,6 +2590,53 @@ async fn the_sides_of_a_split_diff_scroll_sideways_together() {
     assert!(
         moved[1].left() < right.left() - 20.0,
         "and so did the right side"
+    );
+}
+
+#[tokio::test]
+async fn the_sides_of_a_split_diff_can_scroll_on_their_own() {
+    let f = empty_fixture();
+    let long = "word ".repeat(80);
+    f.commit("a.txt", &format!("{long}old\n"), "first");
+    f.commit("a.txt", &format!("{long}new\n"), "second");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetSplit(true)).await;
+    let screen = Screen::new();
+    drive(&mut app, Message::SetSyncScroll(false)).await;
+    app.flush_settings();
+    let saved = std::fs::read_to_string(f.root.join("config/config.toml")).unwrap_or_default();
+    assert!(saved.contains("sync_scroll = false"), "{saved}");
+    let sides = |app: &App| -> Vec<Rect> {
+        screen
+            .show(app)
+            .texts
+            .iter()
+            .filter(|(text, _)| text.starts_with("word word"))
+            .map(|(_, rect)| *rect)
+            .collect()
+    };
+    let before = sides(&app);
+    assert_eq!(before.len(), 2, "both sides show the changed line");
+    let over = before[1].left_center() + vec2(40.0, 0.0);
+    screen.frame(&app, vec![Event::PointerMoved(over)]);
+    screen.frame(
+        &app,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(-120.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let after = sides(&app);
+    assert!(
+        (after[0].left() - before[0].left()).abs() < 1.0,
+        "the left side stays: {after:?} vs {before:?}"
+    );
+    assert!(
+        after[1].left() < before[1].left() - 20.0,
+        "the right side moved"
     );
 }
 
