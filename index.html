@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MergeCraft apt repository</title>
+<body style="font:16px/1.5 system-ui;max-width:46rem;margin:2rem auto;padding:0 1rem">
+<h1>MergeCraft apt repository</h1>
+<p>For Debian, Ubuntu and relatives on 64-bit PCs. Run:</p>
+<pre>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://jorgen-vikinggod.github.io/MergeCraft/mergecraft.gpg \
+  | sudo tee /etc/apt/keyrings/mergecraft.gpg &gt;/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/mergecraft.gpg] https://jorgen-vikinggod.github.io/MergeCraft stable main" \
+  | sudo tee /etc/apt/sources.list.d/mergecraft.list
+sudo apt update
+sudo apt install mergecraft</pre>
+<p>Updates then come with the rest of your system.</p>
+<p>Up to version 0.9.5 the package was called <code>merge-craft</code>. If you have it, the next
+<code>sudo apt upgrade</code> installs <code>mergecraft</code> in its place; afterwards
+<code>sudo apt remove merge-craft</code> clears away the empty package that did it.</p>
+<p><a href="https://github.com/Jorgen-VikingGod/MergeCraft">Project page</a></p>

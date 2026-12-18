@@ -1,0 +1,42 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Fri, 18 Dec 2026 07:56:58 +0000
+Label: MergeCraft
+Origin: MergeCraft
+Suite: stable
+MD5Sum:
+ fb923b6e5a27998eca933970af859623              144 Release
+ 48d6f9783496d824ce8c328a24fe224c             9803 main/binary-amd64/Packages
+ 6abd9d967df46642ead29ae4a46cfee4             3140 main/binary-amd64/Packages.gz
+SHA1:
+ e85b7917e811ae2cda522bb88cec2e67b7826c85              144 Release
+ bf4690a1e109413e650df267d9d2d60e3d0ece36             9803 main/binary-amd64/Packages
+ 3e2445ba4c0e13792a6b86dd6bc2125211b1bc98             3140 main/binary-amd64/Packages.gz
+SHA256:
+ a8048404d2bc751389e836d5867c483bc0e24d8f6389737da556065abbfab7ab              144 Release
+ 00f0719f3b01a1cc8e9ff8da289b2f62c81371a9ba7e442390e8b13db0595f3e             9803 main/binary-amd64/Packages
+ 6e197c3fc5275a1c1c1ae9223d29952199776b2453ed24806890a050cee1ee9c             3140 main/binary-amd64/Packages.gz
+SHA512:
+ 037609fd25286adc57d546a2c6a9989cbf36e34d63ada90516dc27c2cc51b0e87c0bdd5d03e72f50a98e3b952d416b0f42760e1ce4e2c32c2c820671441801e6              144 Release
+ 59f57afb3fbb08e8292516c18b5fce83b63538f19e580cba0b4da8b3ce5fc764a173c1bfe84c137b6e671f7f2c7bf08e1ebf061a15be11c75119cf8eee313dbe             9803 main/binary-amd64/Packages
+ e6a4a8f5a43dea0760f868002d4f90640debd9f7468a6218febb17700a6f7491fb181486ff32449cbedc4e8d0b24e83ffa179bdcff867eccd5d5ad98503daeb9             3140 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEa0Mp+lRXlRgEK6OQ5MbaGCZ+uMgFAmsk50oACgkQ5MbaGCZ+
+uMjfExAArc2X4DvAHNooNSr/ohbnz2ciVFSXf7tOQpgkvAxisfzHjm/gKtxMNoPd
+rEsa/r+3fRrT6JzPWcRsBa+s0gE0QdTpAs+1yW9wSX3NZgjOxnq/GfsOEYuZVMDo
+mP/9Od8NUg1m3SACNDE7QFspOEji4eLtDixJRMTKz9R5o6XgNiZdSYO3bp9R16tv
+pQPHwsoYwh0rpMjxfEQ3fTUX4+0WhBUe3Ci6/vgzfEuzZJHf5wY6DP74fIQ+h/wS
+cEa2NckXb5tG+euBi9imeVNe3hgk1KVMGOw+hPXHqa7GL2J+YmIWaEW/+3YPZle2
+9WOIvzdMcFfhyhwSWZi2nUREHy1xehBvdbPzCn1VqPw+pLaD/A9JPyCz+Hx80hWM
+u4RxcXIbqx6wM0hU7MYRMiqmaTTPNs13A6Sw/eA6//33CkNwsovElZIerreNE0n3
+HZcnTU9nahdnuZzHKpPnzcXCfErxZfCPvTj0G85aXJTrQMZpuf3tJ35FjAY8YQaM
+b5S7AKJx6ShbIosO3cR6WOpc6dAN2G8Ek7UTiIHJvW8HL5/vqdVjWEucM4lVsouJ
+u/lWEj4LoAn9T/BGfkdBr9qnV5Ua98CKKD66ZboY323tXTXNWWVc7INfD25FsHh5
+wrQ3da4APo6WNnsGH5g8guSwypDuyHkQlQ569n29nCk9MLLrmyE=
+=MIeX
+-----END PGP SIGNATURE-----
