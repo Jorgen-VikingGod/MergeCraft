@@ -499,6 +499,26 @@ impl Shell {
             plan if plan.starts_with("rebase:") => {
                 Message::OpenRebase(Some(plan["rebase:".len()..].to_owned()))
             }
+            // The right-click menu of the first changed line in local changes.
+            "diff-menu" => {
+                let pane = &self.app.current()?.changes_pane;
+                let line = pane
+                    .diff
+                    .as_ref()?
+                    .hunks
+                    .first()?
+                    .lines
+                    .iter()
+                    .position(|line| matches!(line.t, '+' | '-'))?;
+                self.app.cursor = egui::Pos2::new(700.0, 260.0);
+                Message::OpenMenu(crate::actions::MenuRequest::Diff {
+                    key: crate::app::PaneKey::Changes,
+                    hunk: 0,
+                    line: Some(line),
+                    mode: Some("stage"),
+                    lines: true,
+                })
+            }
             // The first hunk of the file shown in local changes, asked to be discarded.
             "discard-hunk" => Message::HunkAction(0, "discard"),
             // conflict:<path> opens the resolver on that conflicted file.

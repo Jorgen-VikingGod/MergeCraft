@@ -1325,6 +1325,9 @@ pub enum Message {
     HunkAction(usize, &'static str),
     /// Reverts a hunk (or its selected lines) of the commit shown in the details.
     HunkRevert(usize),
+    /// Stages, unstages, discards, stashes or reverts (`mode`) these lines of a hunk; none
+    /// is the whole hunk.
+    LinesAction(usize, Vec<usize>, &'static str),
     ToggleSplit,
     SearchInput(String),
     SearchModeChanged(SearchMode),
@@ -2318,22 +2321,13 @@ impl App {
             }
             Message::HunkAction(hunk, mode) => self.hunk_action(hunk, mode),
             Message::HunkRevert(hunk) => {
-                let context = self.settings.diff.context;
-                let Some(tab) = self.current() else {
-                    return Task::none();
-                };
-                let (Some(detail), Some(path)) = (&tab.detail, &tab.selected_file) else {
-                    return Task::none();
-                };
-                let lines = tab.commit_pane.selected_in(hunk);
-                let chosen = (!lines.is_empty()).then(|| lines.into_iter().collect());
-                Task::done(Message::Run(Command::RevertSelection {
-                    sha: detail.sha.clone(),
-                    path: path.clone(),
-                    selection: BTreeMap::from([(hunk, chosen)]),
-                    context,
-                }))
+                let lines = self
+                    .current()
+                    .map(|tab| tab.commit_pane.selected_in(hunk))
+                    .unwrap_or_default();
+                self.lines_action(hunk, lines, "revert")
             }
+            Message::LinesAction(hunk, lines, mode) => self.lines_action(hunk, lines, mode),
             Message::ToggleSplit => {
                 let split = !self.settings.diff.split;
                 self.set_split(split);
@@ -3959,6 +3953,18 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// The diff shown for `key` in the repository in view.
+    pub(crate) fn pane_of(&self, key: PaneKey) -> Option<&DiffPane> {
+        match key {
+            PaneKey::Overlay => match &self.overlay {
+                Some(Overlay::FileHistory { pane, .. }) => Some(pane),
+                _ => None,
+            },
+            PaneKey::Changes => self.current().map(|tab| &tab.changes_pane),
+            PaneKey::Commit => self.current().map(|tab| &tab.commit_pane),
+        }
+    }
+
     fn pane_mut(&mut self, repo: &str, key: PaneKey) -> Option<&mut DiffPane> {
         if key == PaneKey::Overlay {
             return match &mut self.overlay {
@@ -4854,16 +4860,45 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// What a hunk's button does: on the lines picked in it, or the whole hunk.
     fn hunk_action(&mut self, hunk: usize, mode: &'static str) -> Task<Message> {
+        let lines = self
+            .current()
+            .map(|tab| tab.changes_pane.selected_in(hunk))
+            .unwrap_or_default();
+        self.lines_action(hunk, lines, mode)
+    }
+
+    /// Stages, unstages, discards (after asking), stashes or reverts `lines` of a hunk, or the
+    /// whole hunk when there are none. Reverting is for a commit's diff, the rest for the file
+    /// in Local Changes.
+    fn lines_action(
+        &mut self,
+        hunk: usize,
+        lines: Vec<usize>,
+        mode: &'static str,
+    ) -> Task<Message> {
         let context = self.settings.diff.context;
         let Some(tab) = self.current() else {
             return Task::none();
         };
+        if mode == "revert" {
+            let (Some(detail), Some(path)) = (&tab.detail, &tab.selected_file) else {
+                return Task::none();
+            };
+            let chosen = (!lines.is_empty()).then(|| lines.into_iter().collect());
+            return Task::done(Message::Run(Command::RevertSelection {
+                sha: detail.sha.clone(),
+                path: path.clone(),
+                selection: BTreeMap::from([(hunk, chosen)]),
+                context,
+            }));
+        }
         let Some((_, path)) = &tab.focus else {
             return Task::none();
         };
-        let lines = tab.changes_pane.selected_in(hunk);
         let count = lines.len();
+        let picked = lines.clone();
         let chosen = (!lines.is_empty()).then(|| lines.into_iter().collect());
         let selection: Selection = BTreeMap::from([(hunk, chosen)]);
         if mode == "stash" {
@@ -4886,8 +4921,7 @@ impl App {
                 .as_ref()
                 .and_then(|diff| diff.hunks.get(hunk))
                 .map(|found| {
-                    let chosen = tab.changes_pane.selected_in(hunk);
-                    let chosen = (!chosen.is_empty()).then_some(chosen.as_slice());
+                    let chosen = (!picked.is_empty()).then_some(picked.as_slice());
                     logic::discard_preview(&found.lines, chosen)
                 })
                 .unwrap_or_default();

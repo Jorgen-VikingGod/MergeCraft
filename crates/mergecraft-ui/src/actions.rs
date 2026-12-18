@@ -7,7 +7,7 @@ use mergecraft_core::{ops, queries};
 use crate::task::Task;
 
 use crate::app::{
-    App, Area, Effect, Message, PatchOf, Pick, RepoTab, SettingsPage, ToastKind, View,
+    App, Area, Effect, Message, PaneKey, PatchOf, Pick, RepoTab, SettingsPage, ToastKind, View,
 };
 use crate::command::Command;
 use crate::form::{Field, Form, Preview, Values};
@@ -179,6 +179,15 @@ pub enum MenuRequest {
     CommitOptions,
     /// Which columns the history list shows.
     Columns,
+    /// A line of a diff (`line`), or a hunk's header (`None`). `mode` is what the hunk's own
+    /// button does ("stage", "unstage", "revert"); `lines` whether single lines can be picked.
+    Diff {
+        key: PaneKey,
+        hunk: usize,
+        line: Option<usize>,
+        mode: Option<&'static str>,
+        lines: bool,
+    },
 }
 
 fn run(command: Command) -> Message {
@@ -1680,6 +1689,19 @@ impl App {
                 self.menu_at_cursor(items);
                 Task::none()
             }
+            MenuRequest::Diff {
+                key,
+                hunk,
+                line,
+                mode,
+                lines,
+            } => {
+                let items = self.diff_menu_items(*key, *hunk, *line, *mode, *lines);
+                if !items.is_empty() {
+                    self.menu_at_cursor(items);
+                }
+                Task::none()
+            }
             MenuRequest::Columns => {
                 use crate::app::Column;
                 use crate::menu::Mark;
@@ -3126,4 +3148,114 @@ fn file_menu_items(
         MenuItem::entry("Copy full path", Message::Copy(full)),
     ]);
     items
+}
+
+impl App {
+    /// The menu of a diff's line or hunk header: what its hunk's button does, for the clicked
+    /// line, the lines picked in the hunk and the whole hunk, then copying.
+    fn diff_menu_items(
+        &self,
+        key: PaneKey,
+        hunk: usize,
+        line: Option<usize>,
+        mode: Option<&'static str>,
+        lines_ok: bool,
+    ) -> Vec<MenuItem> {
+        let Some(pane) = self.pane_of(key) else {
+            return Vec::new();
+        };
+        let Some(diff) = pane.diff.as_deref() else {
+            return Vec::new();
+        };
+        let Some(found) = diff.hunks.get(hunk) else {
+            return Vec::new();
+        };
+        let changed = line.filter(|_| lines_ok).filter(|at| {
+            found
+                .lines
+                .get(*at)
+                .is_some_and(|l| matches!(l.t, '+' | '-'))
+        });
+        let picked = if lines_ok {
+            pane.selected_in(hunk)
+        } else {
+            Vec::new()
+        };
+        let verbs: &[(&'static str, &str, &str, &str, bool)] = match mode {
+            Some("stage") => &[
+                ("stage", "Stage line", "Stage {lines}", "Stage hunk", false),
+                (
+                    "discard",
+                    "Discard line",
+                    "Discard {lines}",
+                    "Discard hunk",
+                    true,
+                ),
+                ("stash", "Stash line", "Stash {lines}", "Stash hunk", false),
+            ],
+            Some("unstage") => &[(
+                "unstage",
+                "Unstage line",
+                "Unstage {lines}",
+                "Unstage hunk",
+                false,
+            )],
+            Some("revert") => &[(
+                "revert",
+                "Revert line",
+                "Revert {lines}",
+                "Revert hunk",
+                true,
+            )],
+            _ => &[],
+        };
+        let mut items = Vec::new();
+        for (verb, one, some, whole, danger) in verbs {
+            if !items.is_empty() {
+                items.push(MenuItem::Separator);
+            }
+            let entry = |label: String, message| {
+                if *danger {
+                    MenuItem::danger(label, message)
+                } else {
+                    MenuItem::entry(label, message)
+                }
+            };
+            if let Some(at) = changed {
+                items.push(entry(
+                    tr(one).to_owned(),
+                    Message::LinesAction(hunk, vec![at], verb),
+                ));
+            }
+            if !picked.is_empty() && changed.is_none_or(|at| picked != [at]) {
+                let count = plural(picked.len(), "line");
+                items.push(entry(
+                    trf(some, &[("lines", &count)]),
+                    Message::LinesAction(hunk, picked.clone(), verb),
+                ));
+            }
+            items.push(entry(
+                tr(whole).to_owned(),
+                Message::LinesAction(hunk, Vec::new(), verb),
+            ));
+        }
+        if !items.is_empty() {
+            items.push(MenuItem::Separator);
+        }
+        if let Some(text) = line
+            .and_then(|at| found.lines.get(at))
+            .map(|l| l.text.clone())
+        {
+            items.push(MenuItem::entry("Copy line", Message::Copy(text)));
+        }
+        items.push(MenuItem::entry(
+            "Copy hunk as patch",
+            Message::Copy(crate::logic::hunk_patch(
+                diff.old_path.as_deref(),
+                diff.new_path.as_deref(),
+                found,
+            )),
+        ));
+        items
+    }
 }

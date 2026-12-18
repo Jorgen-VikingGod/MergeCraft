@@ -600,6 +600,33 @@ pub fn next_unresolved(choices: &[Option<Choice>], after: Option<usize>) -> Opti
         .or_else(|| (0..start.min(choices.len())).find(open))
 }
 
+/// A hunk as a patch git can apply, with its file's header.
+pub fn hunk_patch(
+    old: Option<&str>,
+    new: Option<&str>,
+    hunk: &mergecraft_core::model::Hunk,
+) -> String {
+    let side = |path: Option<&str>, prefix: &str| {
+        path.map_or_else(|| "/dev/null".to_owned(), |path| format!("{prefix}{path}"))
+    };
+    let mut patch = format!(
+        "--- {}\n+++ {}\n{}\n",
+        side(old, "a/"),
+        side(new, "b/"),
+        hunk.header.trim_end()
+    );
+    for line in &hunk.lines {
+        let sign = if line.t == '\\' { "\\ " } else { "" };
+        let tag = if line.t == '\\' {
+            String::new()
+        } else {
+            line.t.to_string()
+        };
+        patch.push_str(&format!("{sign}{tag}{}\n", line.text));
+    }
+    patch
+}
+
 /// Pairs removed and added runs; context lines appear on both sides.
 /// Items are line indices within a hunk.
 pub fn to_split(tags: &[char]) -> Vec<(Option<usize>, Option<usize>)> {
@@ -1752,6 +1779,37 @@ pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_hunk_becomes_a_patch() {
+        use mergecraft_core::model::{DiffLine, Hunk};
+        let line = |t, text: &str| DiffLine {
+            t,
+            text: text.into(),
+            old: None,
+            new: None,
+            raw: None,
+        };
+        let hunk = Hunk {
+            header: "@@ -1,2 +1,2 @@".into(),
+            old_start: 1,
+            old_lines: 2,
+            new_start: 1,
+            new_lines: 2,
+            context: String::new(),
+            lines: vec![
+                line(' ', "same"),
+                line('-', "old"),
+                line('+', "new"),
+                line('\\', "No newline at end of file"),
+            ],
+        };
+        assert_eq!(
+            super::hunk_patch(Some("a.txt"), Some("a.txt"), &hunk),
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n same\n-old\n+new\n\\ No newline at end of file\n"
+        );
+        assert!(super::hunk_patch(None, Some("n.txt"), &hunk).starts_with("--- /dev/null\n"));
+    }
+
     #[test]
     fn undo_and_redo_go_back_and_forth() {
         let mut stack = super::UndoStack::default();

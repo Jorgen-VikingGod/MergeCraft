@@ -14,6 +14,7 @@ use super::widgets::{
     split_x, text, warning,
 };
 use super::{Cx, icon};
+use crate::actions::MenuRequest;
 use crate::app::{DIFF_HUNK_HEIGHT, DIFF_ROW_HEIGHT, DiffPane, DiffRow, Message, PaneKey};
 use crate::i18n::{tr, trf};
 use crate::logic::plural;
@@ -204,6 +205,7 @@ struct Lines<'a> {
     pane: &'a DiffPane,
     key: PaneKey,
     selectable: bool,
+    mode: Option<&'static str>,
 }
 
 impl Lines<'_> {
@@ -211,22 +213,35 @@ impl Lines<'_> {
         &self.pane.diff.as_ref().expect("rows imply a diff").hunks[hunk].lines[index]
     }
 
-    fn click(&self, ui: &mut Ui, rect: Rect, hunk: usize, index: usize, tag: char) {
-        if !(self.selectable && matches!(tag, '+' | '-')) {
-            return;
-        }
+    /// `side` tells apart the halves of a split diff, which can show the same line.
+    fn click(&self, ui: &mut Ui, rect: Rect, hunk: usize, index: usize, tag: char, side: u8) {
+        let pickable = self.selectable && matches!(tag, '+' | '-');
         let response = ui.interact(
             rect,
-            ui.scope_id().with(("line", hunk, index)),
+            ui.scope_id().with(("line", hunk, index, side)),
             Sense::click(),
         );
-        if response.hovered() {
+        if pickable && response.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        if response.clicked() {
+        if pickable && response.clicked() {
             self.cx
                 .send(Message::DiffLineClicked(self.key, hunk, index));
         }
+        if response.secondary_clicked() {
+            self.menu(hunk, Some(index));
+        }
+    }
+
+    /// The right-click menu of a line, or of a hunk header when `line` is `None`.
+    fn menu(&self, hunk: usize, line: Option<usize>) {
+        self.cx.send(Message::OpenMenu(MenuRequest::Diff {
+            key: self.key,
+            hunk,
+            line,
+            mode: self.mode,
+            lines: self.selectable,
+        }));
     }
 
     fn unified(&self, ui: &mut Ui, rect: Rect, hunk: usize, index: usize) {
@@ -274,7 +289,7 @@ impl Lines<'_> {
             self.cx.app.settings.diff.word_marks,
         );
         painter.galley(Pos2::new(left, rect.top()), galley, look.c.text);
-        self.click(ui, rect, hunk, index, line.t);
+        self.click(ui, rect, hunk, index, line.t, 0);
     }
 
     fn half(&self, ui: &mut Ui, rect: Rect, hunk: usize, index: Option<usize>, left: bool) {
@@ -324,7 +339,7 @@ impl Lines<'_> {
             self.cx.app.settings.diff.word_marks,
         );
         painter.galley(Pos2::new(text_left, rect.top()), galley, c.text);
-        self.click(ui, rect, hunk, index, line.t);
+        self.click(ui, rect, hunk, index, line.t, if left { 1 } else { 2 });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -342,6 +357,12 @@ impl Lines<'_> {
         let c = &look.c;
         let hunk = &self.pane.diff.as_ref().expect("rows imply a diff").hunks[index];
         fill(ui, rect, c.diff_hunk_bg);
+        // Before the buttons, so they stay on top of it.
+        let side = (show_title, show_buttons);
+        let header = ui.interact(rect, ui.scope_id().with(("hunk", index, side)), Sense::click());
+        if header.secondary_clicked() {
+            self.menu(index, None);
+        }
         ui.painter()
             .hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, c.border));
         ui.painter().hline(
@@ -542,6 +563,7 @@ pub fn view(
         pane,
         key,
         selectable,
+        mode: stage_mode,
     };
     let repo = cx
         .app

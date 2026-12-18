@@ -91,6 +91,8 @@ Craft apps.
 <summary><b>Local changes and committing</b></summary>
 
 - **Stage, unstage and discard** files, **hunks or single lines**; select several files with Ctrl/Shift.
+  Right-click a line or a hunk header for the same actions on just that line, or to copy the line or the
+  hunk as a patch.
 - **File lists as a folder tree**: a list/tree switch beside the files of a commit, a comparison, a stash
   and Local Changes (or *View › Show files as tree*) groups them into folders that open and close; in
   Local Changes a folder stages or unstages all of its files.
