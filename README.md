@@ -39,7 +39,7 @@ One native program written in Rust, driving the <code>git</code> you already hav
 <tr>
 <td align="center"><img src="docs/screenshots/commit-menu.png" width="300" alt="The menu of a branch and its commit, grouped into submenus"><br>Branch and commit menus</td>
 <td align="center"><img src="docs/screenshots/settings.png" width="300" alt="Settings with a page per topic"><br>Settings</td>
-<td></td>
+<td align="center"><img src="docs/screenshots/diff-menu.png" width="300" alt="The menu of a changed line in a diff: stage, discard or stash the line or the hunk, or copy them"><br>Line and hunk menu</td>
 </tr>
 </table>
 
@@ -292,6 +292,24 @@ rebase refuses to start while tracked files have uncommitted changes (a merge pu
 the way). If the restored changes conflict, they stay in the stash list. MergeCraft remembers the strategy
 and the autostash choice for the next time. Conflicts during a pull or rebase are shown in the operation
 banner with Continue / Skip / Abort and can be resolved in the built-in conflict resolver.
+
+</details>
+
+<details>
+<summary><b>Reading and staging diffs</b></summary>
+
+- **Pick lines** by clicking them (Shift for a range); the buttons on the hunk's header then stage, discard,
+  stash, unstage or revert just those lines instead of the whole hunk.
+- **Right-click** a line or a hunk header for the same actions on that one line, the picked lines or the
+  whole hunk, and to copy the line or copy the hunk as a patch (`git apply` takes it).
+- **↓ ↑** above the diff (F7 / Shift + F7) jump to the next or previous change.
+- **↕** shows 20 more unchanged lines around each change; press it again until the whole file shows.
+  Staging works on the longer hunks too.
+- **Unified or Split**: side by side, both sides scroll together. The link button next to it (or
+  *Settings › Diffs*) lets each side scroll on its own.
+- *Settings › Diffs* sets the lines of context, leaves out whitespace or blank lines, chooses git's
+  line-matching algorithm, and turns off highlighting the words that changed. While whitespace or blank
+  lines are left out, lines can't be picked: the diff no longer matches the file exactly.
 
 </details>
 
