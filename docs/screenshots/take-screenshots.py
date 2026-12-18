@@ -16,6 +16,9 @@ it needs something opened), so the next run takes it the same way.
 The window opens at its default size (1280 x 800). The README's pictures are 1920 x 1200, so
 take them on a screen scaled to 150 %; the script warns when a picture comes out another size.
 Pillow, if installed, saves them as RGB without the alpha channel, which keeps them smaller.
+
+The folders above the checkout (where it sits on this machine) are blurred in the status bar's
+path (MERGECRAFT_SHOT_HIDE), so only "MergeCraft/target/screenshots/aurora" can be read.
 """
 
 import argparse
@@ -29,6 +32,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HERE = os.path.join(ROOT, "docs", "screenshots")
 WORK = os.path.join(ROOT, "target", "screenshots")
 REPO = os.path.join(WORK, "aurora")
+# The part of the repository's path the pictures blur: everything above the checkout.
+HIDDEN = os.path.dirname(ROOT) + os.sep
 EXPECTED_SIZE = (1920, 1200)
 
 # name: the file in docs/screenshots (without .png)
@@ -50,6 +55,7 @@ SHOTS = [
         },
     },
     {"name": "commit-menu", "theme": "dark", "open": "branch-menu"},
+    {"name": "diff-menu", "theme": "dark", "open": "changes,diff-menu"},
     {"name": "settings", "theme": "dark", "open": "settings"},
 ]
 
@@ -115,6 +121,7 @@ def take(shot, app, out):
     env.update({
         "MERGECRAFT_CONFIG_DIR": config,
         "MERGECRAFT_SHOT": raw,
+        "MERGECRAFT_SHOT_HIDE": HIDDEN,
         "MERGECRAFT_TITLEBAR": "app",
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",

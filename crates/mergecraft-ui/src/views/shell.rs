@@ -866,7 +866,18 @@ pub fn status_bar(ui: &mut Ui, cx: &Cx) {
                 let path = app
                     .current()
                     .map_or(tr("No repository open"), |tab| tab.path.as_str());
-                text(ui, path, 12.0, c.text_muted);
+                match app
+                    .hidden_path
+                    .as_deref()
+                    .and_then(|hidden| Some((hidden, path.strip_prefix(hidden)?)))
+                {
+                    Some((hidden, rest)) => {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        blurred(ui, hidden, 12.0, c.text_muted);
+                        text(ui, rest, 12.0, c.text_muted);
+                    }
+                    None => text(ui, path, 12.0, c.text_muted),
+                }
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -877,6 +888,24 @@ pub fn status_bar(ui: &mut Ui, cx: &Cx) {
             }
         });
     });
+}
+
+/// Text that can't be read: painted many times, a little apart, each faintly.
+fn blurred(ui: &mut Ui, content: &str, size: f32, color: Color32) {
+    let font = egui::FontId::proportional(size);
+    let faint = color.gamma_multiply(0.045);
+    let galley = ui.painter().layout_no_wrap(content.to_owned(), font, faint);
+    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect.expand(3.0));
+    for dx in -6..=6 {
+        for dy in -2..=2 {
+            painter.galley(
+                rect.min + vec2(dx as f32, dy as f32 * 1.5),
+                galley.clone(),
+                faint,
+            );
+        }
+    }
 }
 
 pub fn welcome(ui: &mut Ui, cx: &Cx) {

@@ -173,7 +173,8 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
 - `mergecraft_core::editor::run_if_requested()` must stay the first call in `main`. Keep it working when
   touching `runner::editor_command()` or `editor.rs`. The core's tests use `mergecraft-editor-stub` in its place.
 - Set `MERGECRAFT_SHOT=<file.png>` to have the app save a picture of its window once the first repository has
-  loaded, then quit (handy for looking at the UI without a screenshot tool). The mouse is ignored meanwhile,
+  loaded, then quit (handy for looking at the UI without a screenshot tool). `MERGECRAFT_SHOT_HIDE=<start of a path>`
+  blurs that part of the repository's path in the status bar; the screenshot script hides the folders above the checkout. The mouse is ignored meanwhile,
   so nothing is hovered in the picture. The README's screenshots are of the made-up repository
   `docs/screenshots/make-demo-repo.py` builds (`target/screenshots/aurora`), never of a real one.
 - Take the README's screenshots with `python3 docs/screenshots/take-screenshots.py` (on a screen scaled to
