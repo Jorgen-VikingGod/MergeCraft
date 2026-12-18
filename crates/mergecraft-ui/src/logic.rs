@@ -600,6 +600,32 @@ pub fn next_unresolved(choices: &[Option<Choice>], after: Option<usize>) -> Opti
         .or_else(|| (0..start.min(choices.len())).find(open))
 }
 
+/// How many unchanged lines "Show more unchanged lines" adds around each change.
+pub const MORE_LINES: i64 = 20;
+
+/// Whether a diff read with `context` lines around each change leaves unchanged lines out:
+/// above its first hunk, between hunks, or below its last one.
+pub fn hides_lines(hunks: &[mergecraft_core::model::Hunk], context: i64) -> bool {
+    let (Some(first), Some(last)) = (hunks.first(), hunks.last()) else {
+        return false;
+    };
+    if hunks.len() > 1 || first.old_start > 1 || first.new_start > 1 {
+        return true;
+    }
+    // A last hunk that ends in fewer unchanged lines than asked for reached the file's end,
+    // and so does one that ends in "No newline at end of file".
+    if last.lines.last().is_some_and(|line| line.t == '\\') {
+        return false;
+    }
+    let below = last
+        .lines
+        .iter()
+        .rev()
+        .take_while(|line| line.t == ' ')
+        .count();
+    i64::try_from(below).unwrap_or(i64::MAX) >= context
+}
+
 /// A hunk as a patch git can apply, with its file's header.
 pub fn hunk_patch(
     old: Option<&str>,
@@ -1779,6 +1805,47 @@ pub fn files_under<'a>(paths: impl IntoIterator<Item = &'a str>, folder: &str) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hidden_lines_are_found_above_between_and_below() {
+        use mergecraft_core::model::{DiffLine, Hunk};
+        let hunk = |start, lines: &[char]| Hunk {
+            header: String::new(),
+            old_start: start,
+            old_lines: 0,
+            new_start: start,
+            new_lines: 0,
+            context: String::new(),
+            lines: lines
+                .iter()
+                .map(|t| DiffLine {
+                    t: *t,
+                    text: String::new(),
+                    old: None,
+                    new: None,
+                    raw: None,
+                })
+                .collect(),
+        };
+        assert!(!super::hides_lines(&[], 3));
+        assert!(super::hides_lines(&[hunk(4, &['+', ' '])], 3), "above");
+        assert!(
+            super::hides_lines(&[hunk(1, &['+']), hunk(9, &['+'])], 3),
+            "between"
+        );
+        assert!(
+            super::hides_lines(&[hunk(1, &['+', ' ', ' ', ' '])], 3),
+            "below"
+        );
+        assert!(
+            !super::hides_lines(&[hunk(1, &['+', ' ', ' '])], 3),
+            "to the end"
+        );
+        assert!(!super::hides_lines(
+            &[hunk(1, &['+', ' ', ' ', ' ', '\\'])],
+            3
+        ));
+    }
+
     #[test]
     fn a_hunk_becomes_a_patch() {
         use mergecraft_core::model::{DiffLine, Hunk};

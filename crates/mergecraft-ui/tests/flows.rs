@@ -589,6 +589,51 @@ async fn a_diff_lines_menu_stages_that_line_and_copies_the_hunk() {
 }
 
 #[tokio::test]
+async fn more_unchanged_lines_around_a_change_until_the_whole_file_shows() {
+    let f = empty_fixture();
+    let text: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+    f.commit("a.txt", &text, "first");
+    f.commit("b.txt", &text, "second");
+    f.write("a.txt", &text.replace("line 30\n", "line thirty\n"));
+    f.write("b.txt", &text.replace("line 30\n", "line thirty\n"));
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "a.txt".into()),
+    )
+    .await;
+    let key = mergecraft_ui::app::PaneKey::Changes;
+    let shown = |app: &App| {
+        let pane = &app.current().unwrap().changes_pane;
+        let hunk = &pane.diff.as_ref().expect("the diff loaded").hunks[0];
+        let hides =
+            mergecraft_ui::logic::hides_lines(&pane.diff.as_ref().unwrap().hunks, pane.context);
+        (hunk.new_start, hunk.new_lines, hides)
+    };
+    assert_eq!(shown(&app), (27, 7, true));
+    drive(&mut app, Message::DiffMore(key)).await;
+    assert_eq!(shown(&app), (7, 47, true));
+    drive(&mut app, Message::DiffMore(key)).await;
+    assert_eq!(shown(&app), (1, 60, false), "the whole file");
+
+    // Lines staged from the longer hunk still land where they belong.
+    drive(&mut app, Message::HunkAction(0, "stage")).await;
+    assert_eq!(
+        f.git(&["show", ":a.txt"]),
+        text.replace("line 30\n", "line thirty\n")
+    );
+
+    // Another file starts again from the setting.
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "b.txt".into()),
+    )
+    .await;
+    assert_eq!(shown(&app), (27, 7, true));
+}
+
+#[tokio::test]
 async fn staging_single_lines_then_committing() {
     let f = empty_fixture();
     f.commit("a.txt", "one\ntwo\nthree\n", "first");

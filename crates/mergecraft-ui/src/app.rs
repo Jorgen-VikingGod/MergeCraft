@@ -117,6 +117,14 @@ pub struct DiffPane {
     pub anchor: Option<(usize, usize)>,
     /// The words that changed in each hunk's lines, worked out when the hunk is first drawn.
     pub word_marks: RefCell<HashMap<usize, Arc<WordMarks>>>,
+    /// What was asked for last, to ask again with more unchanged lines.
+    pub request: Option<DiffRequest>,
+    /// The lines of context the diff shown was read with.
+    pub context: i64,
+    /// Unchanged lines asked for beyond the setting, for the file at this path.
+    pub more: Option<(String, i64)>,
+    /// The next diff to arrive keeps the scroll position, though it differs.
+    keep_place: bool,
 }
 
 /// The byte ranges of the words that changed, by line index within a hunk.
@@ -144,6 +152,10 @@ impl Default for DiffPane {
             selection: BTreeSet::new(),
             anchor: None,
             word_marks: RefCell::new(HashMap::new()),
+            request: None,
+            context: 3,
+            more: None,
+            keep_place: false,
         }
     }
 }
@@ -282,6 +294,7 @@ pub struct DiffKey {
     options: DiffOptions,
 }
 
+#[derive(Clone)]
 pub enum DiffRequest {
     Working {
         path: String,
@@ -308,6 +321,15 @@ pub enum DiffRequest {
 }
 
 impl DiffRequest {
+    fn path(&self) -> &str {
+        match self {
+            Self::Working { path, .. }
+            | Self::Commit { path, .. }
+            | Self::Compare { path, .. }
+            | Self::Stash { path, .. } => path,
+        }
+    }
+
     /// The key a diff is cached under; `None` for one that can change (the working tree, or
     /// refs that can move).
     fn cache_key(&self, options: DiffOptions) -> Option<DiffKey> {
@@ -1504,6 +1526,8 @@ pub enum Message {
     SetSplit(bool),
     /// Scrolls the diff in view to its next change (`true`) or the one before.
     NextChange(bool),
+    /// Reads the diff in that pane again with more unchanged lines around each change.
+    DiffMore(PaneKey),
     /// Show the file lists as folders (true) or as paths.
     SetFileTree(bool),
     /// Open or close a folder of a file list shown as a tree.
@@ -3433,6 +3457,21 @@ impl App {
                 }
                 Task::none()
             }
+            Message::DiffMore(key) => {
+                let Some(repo) = self.current().map(|tab| tab.path.clone()) else {
+                    return Task::none();
+                };
+                let Some(pane) = self.pane_mut(&repo, key) else {
+                    return Task::none();
+                };
+                let Some(request) = pane.request.clone() else {
+                    return Task::none();
+                };
+                let more = pane.more.as_ref().map_or(0, |(_, more)| *more);
+                pane.more = Some((request.path().to_owned(), more + logic::MORE_LINES));
+                pane.keep_place = true;
+                self.load_diff(&repo, key, request)
+            }
             Message::NextChange(forward) => {
                 let pane = match &self.overlay {
                     Some(Overlay::FileHistory { pane, .. }) => Some(&**pane),
@@ -4652,7 +4691,16 @@ impl App {
     }
 
     fn load_diff(&mut self, repo: &str, key: PaneKey, request: DiffRequest) -> Task<Message> {
-        let options = self.settings.diff.options();
+        let mut options = self.settings.diff.options();
+        if let Some(pane) = self.pane_mut(repo, key) {
+            // More unchanged lines last only as long as the same file is shown.
+            match &pane.more {
+                Some((path, more)) if path == request.path() => options.context += more,
+                _ => pane.more = None,
+            }
+            pane.context = options.context;
+            pane.request = Some(request.clone());
+        }
         let cache_key = request.cache_key(options);
         let cached = cache_key.as_ref().and_then(|cache_key| {
             (key != PaneKey::Overlay)
@@ -4770,6 +4818,7 @@ impl App {
                     (None, None) => true,
                     _ => false,
                 };
+                let keep_place = std::mem::take(&mut pane.keep_place);
                 if !same {
                     pane.stats = diff.as_deref().map_or((0, 0), logic::diff_stats);
                     pane.diff = diff;
@@ -4777,9 +4826,11 @@ impl App {
                     pane.anchor = None;
                     pane.highlights = None;
                     pane.highlighted_dark = None;
-                    pane.offset = 0.0;
                     pane.rebuild_rows(split);
-                    pane.scroll_to.set(Some(0.0));
+                    if !keep_place {
+                        pane.offset = 0.0;
+                        pane.scroll_to.set(Some(0.0));
+                    }
                 }
                 task = self.colour(repo, key);
             }

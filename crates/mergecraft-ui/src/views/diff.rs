@@ -492,6 +492,17 @@ pub fn view(
                 cx.send(Message::SetSplit(chosen == 1));
             }
             ui.spacing_mut().item_spacing.x = 0.0;
+            if crate::logic::hides_lines(&diff.hunks, pane.context) && !diff.binary {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                super::widgets::icon_in(ui, look, &response, rect, "unfold", 14.0, true);
+                if response
+                    .on_hover_text(tr("Show more unchanged lines"))
+                    .clicked()
+                {
+                    cx.send(Message::DiffMore(key));
+                }
+            }
             for (forward, name, id, tip) in [
                 (true, "arrow-down", "diff.next", "Next change"),
                 (false, "arrow-up", "diff.previous", "Previous change"),
