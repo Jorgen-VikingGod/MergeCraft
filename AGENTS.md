@@ -53,6 +53,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-ui/assets/icon.png` | App icon used for the installers |
 | `.github/workflows/rust.yml` | Lint and tests on Linux, macOS and Windows, for pull requests (not for pushes to `main`) |
 | `.github/workflows/release.yml` | Installers (msi, dmg for both Mac chips, deb, AppImage), attached to a published release |
+| `.github/workflows/release-retry.yml` | Runs the release's jobs again that GitHub cancelled for want of a machine (up to three times) |
 | `.github/workflows/apt-repo.yml`, `packaging/apt/` | Signed apt repository on GitHub Pages, updated after each release; `packaging/deb/` finishes the `.deb` |
 | `.github/dependabot.yml` | Keeps the pinned actions current |
 | `docs/distribution.md` | Installers, the apt repository and its signing key |
@@ -277,7 +278,8 @@ A release is version `X.Y.Z`. The tag is `vX.Y.Z`, and the GitHub release is nam
 
        gh release create vX.Y.Z --title "MergeCraft X.Y.Z" --notes-file release-notes/vX.Y.Z.md
 
-   This starts `release.yml` (installers) and then `apt-repo.yml`. Check that both runs finish and that
+   This starts `release.yml` (installers) and then `apt-repo.yml`. A macOS job GitHub cancels because no
+   machine took it is started again by `release-retry.yml`. Check that both runs finish and that
    the files are attached to the release.
 
 Pushing, tagging and publishing are visible to everyone and start the release builds. Do steps 5 to 7

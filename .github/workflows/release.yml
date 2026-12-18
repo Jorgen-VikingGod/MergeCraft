@@ -38,7 +38,9 @@ jobs:
             asset: macos-aarch64
             formats: -f dmg
           - name: macOS Intel (dmg)
-            os: macos-latest
+            # An Intel machine of its own: GitHub often has too few Apple silicon ones, and
+            # cancels a job that waits too long for one. Two jobs there doubled the chance.
+            os: macos-15-intel
             target: x86_64-apple-darwin
             asset: macos-x86_64
             formats: -f dmg
@@ -86,7 +88,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          # The machine's chip too: the Intel dmg used to be built on Apple silicon.
+          key: ${{ matrix.target }}-${{ runner.arch }}
 
       - name: Linux build tools
         if: runner.os == 'Linux'
@@ -104,7 +107,7 @@ jobs:
         run: cargo update --workspace
 
       - name: Run the tests
-        # Tests run on the machine itself, so skip them when building for another chip.
+        # The Apple silicon job already runs them on macOS.
         if: matrix.target != 'x86_64-apple-darwin'
         run: cargo test --workspace --release --locked --no-fail-fast
 
