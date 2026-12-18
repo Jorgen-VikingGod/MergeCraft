@@ -1180,3 +1180,6 @@ Revert line	Zeile zurücknehmen	Annuler la ligne	Revertir línea
 Copy line	Zeile kopieren	Copier la ligne	Copiar línea
 Copy hunk as patch	Abschnitt als Patch kopieren	Copier le bloc comme patch	Copiar bloque como parche
 Show more unchanged lines	Mehr unveränderte Zeilen zeigen	Afficher plus de lignes inchangées	Mostrar más líneas sin cambios
+Both sides scroll together: click to scroll each on its own	Beide Seiten scrollen gemeinsam: klicken, um jede für sich zu scrollen	Les deux côtés défilent ensemble : cliquez pour faire défiler chacun séparément	Ambos lados se desplazan juntos: haz clic para desplazar cada uno por separado
+Each side scrolls on its own: click to scroll both together	Jede Seite scrollt für sich: klicken, um beide gemeinsam zu scrollen	Chaque côté défile séparément : cliquez pour les faire défiler ensemble	Cada lado se desplaza por separado: haz clic para desplazar ambos juntos
+Scroll both sides of a side-by-side diff together	Beide Seiten eines Diffs nebeneinander gemeinsam scrollen	Faire défiler ensemble les deux côtés d'un diff côte à côte	Desplazar juntos ambos lados de un diff en paralelo

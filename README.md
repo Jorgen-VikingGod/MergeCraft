@@ -71,7 +71,8 @@ Craft apps.
   scroll sideways, and each side of a side-by-side diff has its own scroll bar. *Settings › Diffs* can
   leave out whitespace (at line ends, changes in amount, or all of it) and blank lines, and choose
   git's line-matching algorithm (Myers, minimal, patience, histogram). The ↕ button above a diff shows
-  20 more unchanged lines around each change, until the whole file shows.
+  20 more unchanged lines around each change, until the whole file shows. The sides of a side-by-side
+  diff scroll together; the link button above it lets each scroll on its own.
 - **Columns**: right-click the column header to choose author, date, commit and a Changes column (lines
   added and removed); drag the date and author columns' left edge to resize them.
 - **Hide or solo branches** with the eye and filter icons on a branch's row in the sidebar, or from its

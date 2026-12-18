@@ -1538,6 +1538,8 @@ pub enum Message {
     SetDiffAlgorithm(DiffAlgorithm),
     SetSyntax(bool),
     SetWordMarks(bool),
+    /// Whether the sides of a side-by-side diff scroll together.
+    SetSyncScroll(bool),
     SetLogLimit(String),
     SetFetchOnOpen(bool),
     SetConflictCheck(bool),
@@ -3514,6 +3516,11 @@ impl App {
                 self.settings.diff.algorithm = value;
                 self.save_settings();
                 self.reload_diffs()
+            }
+            Message::SetSyncScroll(value) => {
+                self.settings.diff.sync_scroll = value;
+                self.save_settings();
+                Task::none()
             }
             Message::SetWordMarks(value) => {
                 self.settings.diff.word_marks = value;

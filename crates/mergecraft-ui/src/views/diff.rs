@@ -359,7 +359,11 @@ impl Lines<'_> {
         fill(ui, rect, c.diff_hunk_bg);
         // Before the buttons, so they stay on top of it.
         let side = (show_title, show_buttons);
-        let header = ui.interact(rect, ui.scope_id().with(("hunk", index, side)), Sense::click());
+        let header = ui.interact(
+            rect,
+            ui.scope_id().with(("hunk", index, side)),
+            Sense::click(),
+        );
         if header.secondary_clicked() {
             self.menu(index, None);
         }
@@ -492,6 +496,23 @@ pub fn view(
                 cx.send(Message::SetSplit(chosen == 1));
             }
             ui.spacing_mut().item_spacing.x = 0.0;
+            if split {
+                let on = cx.app.settings.diff.sync_scroll;
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                if on {
+                    ui.painter().rect_filled(rect, 6.0, c.accent_soft);
+                }
+                super::widgets::icon_in(ui, look, &response, rect, "link", 14.0, true);
+                let tip = if on {
+                    "Both sides scroll together: click to scroll each on its own"
+                } else {
+                    "Each side scrolls on its own: click to scroll both together"
+                };
+                if response.on_hover_text(tr(tip)).clicked() {
+                    cx.send(Message::SetSyncScroll(!on));
+                }
+            }
             if crate::logic::hides_lines(&diff.hunks, pane.context) && !diff.binary {
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
@@ -590,7 +611,8 @@ pub fn view(
     let text = widest(pane) as f32 * look.char_width;
     let body = ui.available_rect_before_wrap();
     // Side by side, each side is a pane of its own with its own sideways scroll bar; they
-    // scroll up and down together.
+    // scroll together unless the user turned that off. Jumps move both.
+    let synced = split && cx.app.settings.diff.sync_scroll;
     let panes: Vec<(Side, Rect)> = if split {
         let (left, right) = split_x(body, (body.width() / 2.0).floor());
         vec![(Side::Left, left), (Side::Right, right)]
@@ -603,10 +625,10 @@ pub fn view(
         region(ui, rect, |ui| {
             // The same floating bars as the history list: they show when the pointer comes near.
             let mut area = scroll(("diff", repo, key as u8, side as u8)).scroll([true, true]);
-            if let Some(offset) = requested.or(split.then_some(pane.offset)) {
+            if let Some(offset) = requested.or(synced.then_some(pane.offset)) {
                 area = area.vertical_scroll_offset(offset);
             }
-            if split {
+            if synced {
                 area = area.horizontal_scroll_offset(pane.hscroll.get());
             }
             let output = area.show_viewport(ui, |ui, viewport| {
@@ -686,7 +708,7 @@ pub fn view(
         });
     }
     // Whichever side was scrolled sideways leads, and the other follows on the next frame.
-    if split
+    if synced
         && let Some(moved) = sideways
             .iter()
             .copied()
@@ -695,11 +717,12 @@ pub fn view(
         pane.hscroll.set(moved);
         ui.ctx().request_repaint();
     }
-    // Whichever side was scrolled up or down leads.
+    // Whichever side was scrolled up or down leads; on their own, the left side is the one
+    // the pane keeps.
     let (offset, mut size) = reported
         .iter()
         .copied()
-        .find(|(offset, _)| (offset - pane.offset).abs() > 0.5)
+        .find(|(offset, _)| synced && (offset - pane.offset).abs() > 0.5)
         .or_else(|| reported.first().copied())
         .unwrap_or((pane.offset, pane.viewport));
     if split {

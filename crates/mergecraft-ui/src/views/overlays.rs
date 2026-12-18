@@ -2150,6 +2150,14 @@ fn settings_diffs(ui: &mut Ui, cx: &Cx) {
     ) {
         cx.send(Message::SetWordMarks(on));
     }
+    if let Some(on) = check(
+        ui,
+        values.diff.sync_scroll,
+        "Scroll both sides of a side-by-side diff together",
+        true,
+    ) {
+        cx.send(Message::SetSyncScroll(on));
+    }
 }
 
 /// A drop-down of settings values, each with its English label.

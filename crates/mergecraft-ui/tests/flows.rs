@@ -2594,6 +2594,53 @@ async fn the_sides_of_a_split_diff_scroll_sideways_together() {
 }
 
 #[tokio::test]
+async fn the_sides_of_a_split_diff_can_scroll_on_their_own() {
+    let f = empty_fixture();
+    let long = "word ".repeat(80);
+    f.commit("a.txt", &format!("{long}old\n"), "first");
+    f.commit("a.txt", &format!("{long}new\n"), "second");
+    let mut app = opened(&f, false).await;
+    drive(&mut app, Message::SetSplit(true)).await;
+    let screen = Screen::new();
+    drive(&mut app, Message::SetSyncScroll(false)).await;
+    app.flush_settings();
+    let saved = std::fs::read_to_string(f.root.join("config/config.toml")).unwrap_or_default();
+    assert!(saved.contains("sync_scroll = false"), "{saved}");
+    let sides = |app: &App| -> Vec<Rect> {
+        screen
+            .show(app)
+            .texts
+            .iter()
+            .filter(|(text, _)| text.starts_with("word word"))
+            .map(|(_, rect)| *rect)
+            .collect()
+    };
+    let before = sides(&app);
+    assert_eq!(before.len(), 2, "both sides show the changed line");
+    let over = before[1].left_center() + vec2(40.0, 0.0);
+    screen.frame(&app, vec![Event::PointerMoved(over)]);
+    screen.frame(
+        &app,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(-120.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let after = sides(&app);
+    assert!(
+        (after[0].left() - before[0].left()).abs() < 1.0,
+        "the left side stays: {after:?} vs {before:?}"
+    );
+    assert!(
+        after[1].left() < before[1].left() - 20.0,
+        "the right side moved"
+    );
+}
+
+#[tokio::test]
 async fn pulling_can_overwrite_the_branch_after_asking_and_keep_a_backup() {
     let f = fixture();
     let remote = f.root.join("remote.git");
