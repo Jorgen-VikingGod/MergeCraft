@@ -43,6 +43,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-ui/src/actions.rs` | `Action`: user-facing commands with their dialogs, and all context menus (`commit_menu_items()`) |
 | `crates/mergecraft-ui/src/form.rs`, `menu.rs` | Modal forms; context menus and the menu bar as plain data (`MenuItem`) |
 | `crates/mergecraft-ui/src/logic.rs` | UI decisions that need no toolkit, so they can be tested directly |
+| `crates/mergecraft-ui/src/picture.rs`, `views/picture.rs` | Picture diffs: decoding both versions (`queries::file_versions`) off the UI thread; the old and new version with the divider |
 | `crates/mergecraft-ui/src/theme.rs`, `views/widgets.rs`, `views/icon.rs` | Colours and egui styling; shared widgets; SVG icons |
 | `crates/mergecraft-ui/src/views/` | Everything drawn on screen: `shell`, `sidebar`, `history`, `graph_cell`, `details`, `changes`, `diff`, `overlays`, `popups`, `dialog`, `widgets` |
 | `crates/mergecraft-ui/src/environment.rs`, `instance.rs`, `settings.rs` | Env for git when not started from a terminal; single-window hand-over; `config.toml` (craft-settings, reads an old `settings.json` once) |
@@ -161,6 +162,8 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
 - craft-libs builds on storytold's egui and winit forks. The root `Cargo.toml` patches every egui crate
   and winit to them (`[patch.crates-io]`); the revisions must be the ones in the root `Cargo.toml` of
   craft-libs at the pinned commit, or two egui versions end up in one build. Move them with the pin.
+  The `kurbo`, `linesweeper`, `simplecss` and `usvg` patches come from craft-libs itself (its repaired
+  copies): keep them on the same commit as the craft pins.
 - Files that belong to the user (settings, the recent list, a file in the working tree) are saved with
   craft-atomic (`store::write_private`, `craft_atomic::atomic_write`), so a failed save leaves the old file.
 

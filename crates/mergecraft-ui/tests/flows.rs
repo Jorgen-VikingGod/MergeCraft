@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 
-use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use futures::StreamExt;
 use mergecraft_core::model::{DiffAlgorithm, ToolTarget, Whitespace};
 use mergecraft_core::runner::set_editor_exe;
@@ -5518,4 +5518,81 @@ async fn the_command_palette_opens_from_its_keys_and_the_view_menu_and_escape_cl
     };
     drive(&mut app, message.clone().unwrap()).await;
     assert!(app.palette);
+}
+
+fn png(width: u32, height: u32, shade: u8) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, height, image::Rgba([shade, 90, 40, 255]))
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn a_changed_picture_shows_both_versions_with_a_divider_to_drag() {
+    let f = fixture();
+    let logo = f.path.join("logo.png");
+    std::fs::write(&logo, png(300, 200, 10)).unwrap();
+    git(&f.path, &["add", "logo.png"]);
+    git(&f.path, &["commit", "-q", "-m", "add the logo"]);
+    std::fs::write(&logo, png(320, 200, 200)).unwrap();
+    let mut app = opened(&f, false).await;
+
+    // The commit that added it: only the new version, no divider.
+    let added = sha_of(&app, "add the logo");
+    drive(&mut app, Message::Select(added)).await;
+    let screen = Screen::new();
+    let frame = screen.show(&app);
+    assert!(frame.has("Added: 300 × 200"));
+    assert!(!frame.has("Binary file"));
+    assert!(!frame.has("Unified"), "there are no lines to lay out");
+
+    drive(&mut app, Message::SetView(View::Changes)).await;
+    drive(
+        &mut app,
+        Message::FilePicked(Area::Unstaged, "logo.png".into()),
+    )
+    .await;
+    let pane = &app.current().unwrap().changes_pane;
+    assert_eq!(pane.pictures.as_ref().unwrap().status(), "M");
+    let frame = screen.show(&app);
+    let old = frame.find("Old: 300 × 200").expect("the old version");
+    assert!(frame.has("New: 320 × 200"));
+
+    // Pressing left of the middle and dragging on moves the divider there.
+    let start = pos2(old.right() + 16.0, old.center().y - 250.0);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    screen.frame(&app, vec![Event::PointerMoved(start)]);
+    screen.frame(&app, vec![press(start, true)]);
+    let end = start - vec2(80.0, 0.0);
+    let moved = screen.frame(&app, vec![Event::PointerMoved(end)]).messages;
+    screen.frame(&app, vec![press(end, false)]);
+    for message in moved {
+        drive(&mut app, message).await;
+    }
+    let pane = &app.current().unwrap().changes_pane;
+    assert!(
+        (pane.picture_split - 0.25).abs() < 0.02,
+        "{}",
+        pane.picture_split
+    );
+
+    // Refreshing keeps it there; another version starts in the middle again.
+    drive(&mut app, Message::Refresh).await;
+    let split = app.current().unwrap().changes_pane.picture_split;
+    assert!((split - 0.25).abs() < 0.02);
+    std::fs::write(&logo, png(64, 64, 200)).unwrap();
+    drive(&mut app, Message::Refresh).await;
+    assert_eq!(app.current().unwrap().changes_pane.picture_split, 0.5);
+    assert!(screen.show(&app).has("New: 64 × 64"));
+
+    // A file that only claims to be a picture says so instead.
+    std::fs::write(&logo, b"\0nothing").unwrap();
+    drive(&mut app, Message::Refresh).await;
+    assert!(screen.show(&app).has("This picture can't be shown"));
 }

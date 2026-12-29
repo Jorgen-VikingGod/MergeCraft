@@ -13,21 +13,21 @@ path = "src/main.rs"
 
 [dependencies]
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to the same commit of https://github.com/storytold/craft-libs 
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
-craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-host = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["egui"] }
-craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["appearance"] }
-craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-update = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
-craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf" }
-craft-window = { git = "https://github.com/storytold/craft-libs", rev = "9d804233f0da7dfcdfe56e94c2834d55968d43cf", features = ["ui"] }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["egui"] }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["appearance"] }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 mergecraft-core = { path = "../mergecraft-core" }
 eframe = { version = "=0.37.0", default-features = false, features = [
@@ -44,7 +44,7 @@ eframe = { version = "=0.37.0", default-features = false, features = [
 egui = { version = "=0.37.0", features = ["experimental"] }
 egui_extras = { version = "=0.37.0", default-features = false, features = ["svg"] }
 futures = "0.3"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 opener = { version = "0.8", features = ["reveal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

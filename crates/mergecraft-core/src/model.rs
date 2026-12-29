@@ -526,6 +526,42 @@ pub struct FileDiff {
     pub raw_header: Vec<Vec<u8>>,
 }
 
+impl FileDiff {
+    /// The object names of both versions, as the diff's `index` line gives them; `None` within
+    /// for a side without the file. The line is missing when the content didn't change.
+    pub fn blobs(&self) -> Option<(Option<&str>, Option<&str>)> {
+        let line = self
+            .header
+            .iter()
+            .find_map(|line| line.strip_prefix("index "))?;
+        let (old, new) = line.split(' ').next()?.split_once("..")?;
+        let name = |id: &'_ str| id.bytes().any(|byte| byte != b'0');
+        Some((
+            Some(old).filter(|id| name(id)),
+            Some(new).filter(|id| name(id)),
+        ))
+    }
+}
+
+/// One side of a diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffSide {
+    Old,
+    New,
+}
+
+/// A whole file on one side of a diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileVersion {
+    /// The file doesn't exist on this side: it was added or deleted.
+    Absent,
+    Bytes(Vec<u8>),
+    /// Too large to read for a preview, with its size in bytes.
+    TooLarge(u64),
+    /// Git named it, but it couldn't be found.
+    Unavailable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlameLine {
     pub sha: String,

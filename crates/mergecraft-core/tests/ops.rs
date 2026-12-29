@@ -4236,3 +4236,60 @@ fn git_flow_names_its_branches_by_prefix() {
     assert_eq!(read.feature, "feature/", "a default for what isn't set");
     assert_eq!(GitFlow::from_config(|_| None), None);
 }
+
+#[tokio::test]
+async fn both_versions_of_a_binary_file_are_read() {
+    use mergecraft_core::model::{DiffSide, FileVersion};
+    let f = Fixture::empty();
+    let (one, two, three) = (b"\0one\n\n", b"\0two", b"\0three\n");
+    let bytes = |content: &[u8]| FileVersion::Bytes(content.to_vec());
+    let options = DiffOptions::with_context(3);
+    let first = f.commit("a b.png", one, "add");
+    let second = f.commit("a b.png", two, "change");
+
+    let diff = queries::commit_diff(&f.repo, &first, "a b.png", None, &options)
+        .await
+        .unwrap()
+        .unwrap();
+    let versions = queries::file_versions(&f.repo, "a b.png", &diff, None);
+    assert_eq!(versions.await.unwrap(), (FileVersion::Absent, bytes(one)));
+
+    let diff = queries::commit_diff(&f.repo, &second, "a b.png", None, &options)
+        .await
+        .unwrap()
+        .unwrap();
+    let versions = queries::file_versions(&f.repo, "a b.png", &diff, None);
+    assert_eq!(versions.await.unwrap(), (bytes(one), bytes(two)));
+
+    f.write("a b.png", three);
+    let new = Some(DiffSide::New);
+    let diff = queries::working_diff(&f.repo, "a b.png", false, &options, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let versions = queries::file_versions(&f.repo, "a b.png", &diff, new);
+    assert_eq!(versions.await.unwrap(), (bytes(two), bytes(three)));
+
+    // The working tree on the left, as "compare with the working tree" can have it.
+    let diff = queries::range_diff(&f.repo, queries::WORKTREE, &first, "a b.png", 3)
+        .await
+        .unwrap()
+        .unwrap();
+    let versions = queries::file_versions(&f.repo, "a b.png", &diff, Some(DiffSide::Old));
+    assert_eq!(versions.await.unwrap(), (bytes(three), bytes(one)));
+
+    std::fs::remove_file(f.path.join("a b.png")).unwrap();
+    let diff = queries::working_diff(&f.repo, "a b.png", false, &options, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let versions = queries::file_versions(&f.repo, "a b.png", &diff, new);
+    assert_eq!(versions.await.unwrap(), (bytes(two), FileVersion::Absent));
+
+    f.write("new.png", one);
+    let diff = queries::untracked_file_diff(&f.repo, "new.png")
+        .unwrap()
+        .unwrap();
+    let versions = queries::file_versions(&f.repo, "new.png", &diff, new);
+    assert_eq!(versions.await.unwrap(), (FileVersion::Absent, bytes(one)));
+}

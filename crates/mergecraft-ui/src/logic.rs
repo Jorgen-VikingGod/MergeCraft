@@ -10,6 +10,27 @@ pub fn short_sha(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
 
+/// A file's size for people: "512 B", "307 KB", "1.4 MB".
+pub fn file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let size = bytes as f64;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (size / KB).round() < KB {
+        format!("{:.0} KB", size / KB)
+    } else {
+        format!("{:.1} MB", size / KB / KB)
+    }
+}
+
+/// How large a picture of `size` pixels is drawn in `room`: whole, at most one of its pixels to
+/// one of the screen's, except that a small icon is enlarged enough to see what changed.
+pub fn picture_scale(size: egui::Vec2, room: egui::Vec2, pixels_per_point: f32) -> f32 {
+    const ENLARGED: f32 = 256.0;
+    let fits = (room.x / size.x).min(room.y / size.y);
+    fits.min((ENLARGED / size.max_elem()).max(1.0 / pixels_per_point))
+}
+
 /// "1 file", "3 files", in the interface language: the table has a line for each form
 /// ("1 file", "{count} files").
 pub fn plural(count: usize, word: &str) -> String {
@@ -2913,5 +2934,23 @@ mod tests {
         // The description keeps its room; a narrow window still shows a little graph.
         assert_eq!(graph_room(1000.0), 1000.0 - DESCRIPTION_ROOM);
         assert_eq!(graph_room(100.0), 40.0);
+    }
+
+    #[test]
+    fn file_sizes_are_short() {
+        assert_eq!(file_size(0), "0 B");
+        assert_eq!(file_size(1023), "1023 B");
+        assert_eq!(file_size(314_458), "307 KB");
+        assert_eq!(file_size(1_048_575), "1.0 MB");
+        assert_eq!(file_size(1_468_006), "1.4 MB");
+    }
+
+    #[test]
+    fn pictures_fit_and_only_icons_are_enlarged() {
+        let room = egui::vec2(800.0, 600.0);
+        assert_eq!(picture_scale(egui::vec2(1600.0, 400.0), room, 1.0), 0.5);
+        assert_eq!(picture_scale(egui::vec2(400.0, 300.0), room, 1.0), 1.0);
+        assert_eq!(picture_scale(egui::vec2(400.0, 300.0), room, 2.0), 0.64);
+        assert_eq!(picture_scale(egui::vec2(16.0, 16.0), room, 1.0), 16.0);
     }
 }

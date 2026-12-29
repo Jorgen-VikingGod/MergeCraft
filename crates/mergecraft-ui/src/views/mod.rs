@@ -12,6 +12,7 @@ mod graph_cell;
 mod history;
 mod icon;
 mod overlays;
+mod picture;
 mod popups;
 mod shell;
 mod sidebar;

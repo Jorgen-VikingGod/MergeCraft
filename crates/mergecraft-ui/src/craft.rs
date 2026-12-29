@@ -13,7 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use craft_host::target::{Backend, ShellInfo};
-use craft_host::{AppInfo, Host};
+use craft_host::{AppIconSource, AppInfo, Host};
 use craft_menu::{CommandRef, Item, LayoutOptions, Menu, MenuBar, MenuRole, Node, Target};
 use craft_ui::contract::Tracked;
 use craft_ui::runtime::commands::{
@@ -126,7 +126,7 @@ impl Runtime {
                         name: "MergeCraft",
                         version: env!("CARGO_PKG_VERSION"),
                     })
-                    .icon_png(include_bytes!("../assets/icon-128.png"))
+                    .app_icon(AppIconSource::new(include_bytes!("../assets/icon-128.png")))
                     .i18n(Arc::clone(&crate::i18n::I18N))
                     .lang(lang)
                     .build(),

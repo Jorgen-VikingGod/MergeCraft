@@ -1183,3 +1183,9 @@ Show more unchanged lines	Mehr unveränderte Zeilen zeigen	Afficher plus de lign
 Both sides scroll together: click to scroll each on its own	Beide Seiten scrollen gemeinsam: klicken, um jede für sich zu scrollen	Les deux côtés défilent ensemble : cliquez pour faire défiler chacun séparément	Ambos lados se desplazan juntos: haz clic para desplazar cada uno por separado
 Each side scrolls on its own: click to scroll both together	Jede Seite scrollt für sich: klicken, um beide gemeinsam zu scrollen	Chaque côté défile séparément : cliquez pour les faire défiler ensemble	Cada lado se desplaza por separado: haz clic para desplazar ambos juntos
 Scroll both sides of a side-by-side diff together	Beide Seiten eines Diffs nebeneinander gemeinsam scrollen	Faire défiler ensemble les deux côtés d'un diff côte à côte	Desplazar juntos ambos lados de un diff en paralelo
+Added: {details}	Hinzugefügt: {details}	Ajouté : {details}	Añadido: {details}
+Deleted: {details}	Gelöscht: {details}	Supprimé : {details}	Eliminado: {details}
+Loading picture…	Bild wird geladen…	Chargement de l'image…	Cargando imagen…
+New: {details}	Neu: {details}	Nouveau : {details}	Nuevo: {details}
+Old: {details}	Alt: {details}	Ancien : {details}	Anterior: {details}
+This picture can't be shown	Dieses Bild kann nicht angezeigt werden	Cette image ne peut pas être affichée	No se puede mostrar esta imagen

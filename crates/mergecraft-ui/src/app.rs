@@ -21,6 +21,7 @@ use crate::highlight::{self, Highlights};
 use crate::i18n::{tr, trf};
 use crate::logic::{self, Choice, Scope, plural, short_sha};
 use crate::menu::{Menu, MenuItem};
+use crate::picture::{self, Pictures};
 use crate::settings::Settings;
 use crate::task::{Handle, Task};
 use crate::theme::Look;
@@ -101,6 +102,10 @@ pub struct DiffPane {
     pub highlights: Option<Arc<Highlights>>,
     /// Whether the colours asked for were made for the dark theme; `None` when none were.
     pub highlighted_dark: Option<bool>,
+    /// Both versions of a picture, once they are read, when the diff is of one.
+    pub pictures: Option<Arc<Pictures>>,
+    /// Where the divider between them is, from 0 (all new) to 1 (all old).
+    pub picture_split: f32,
     pub loading: bool,
     pub token: u64,
     pub offset: f32,
@@ -141,6 +146,8 @@ impl Default for DiffPane {
             rows: Vec::new(),
             highlights: None,
             highlighted_dark: None,
+            pictures: None,
+            picture_split: 0.5,
             loading: false,
             token: 0,
             offset: 0.0,
@@ -173,6 +180,7 @@ impl DiffPane {
         self.hscroll.set(0.0);
         self.highlights = None;
         self.highlighted_dark = None;
+        self.pictures = None;
         self.loading = false;
         self.selection.clear();
         self.anchor = None;
@@ -327,6 +335,16 @@ impl DiffRequest {
             | Self::Commit { path, .. }
             | Self::Compare { path, .. }
             | Self::Stash { path, .. } => path,
+        }
+    }
+
+    /// The side of the diff that is the file on disk, if any.
+    fn worktree_side(&self) -> Option<DiffSide> {
+        match self {
+            Self::Working { staged: false, .. } => Some(DiffSide::New),
+            Self::Compare { target, .. } if target == queries::WORKTREE => Some(DiffSide::New),
+            Self::Compare { base, .. } if base == queries::WORKTREE => Some(DiffSide::Old),
+            _ => None,
         }
     }
 
@@ -1345,6 +1363,10 @@ pub enum Message {
     DiffLoaded(String, PaneKey, u64, Answer<Option<Arc<FileDiff>>>),
     /// Colours for a diff: its repository, pane, request, and whether they are for the dark theme.
     HighlightsLoaded(String, PaneKey, u64, bool, Option<Arc<Highlights>>),
+    /// Both versions of the picture a diff is of: its repository, pane and request.
+    PicturesLoaded(String, PaneKey, u64, Arc<Pictures>),
+    /// The divider between a picture's versions was moved, from 0 to 1.
+    PictureSplit(PaneKey, f32),
     DiffScrolled(PaneKey, f32, Vec2),
     DiffLineClicked(PaneKey, usize, usize),
     HunkAction(usize, &'static str),
@@ -2324,6 +2346,23 @@ impl App {
                 if let Some(pane) = pane.filter(|pane| pane.token == token && current) {
                     pane.highlights = highlights;
                     pane.highlighted_dark = Some(dark);
+                }
+                Task::none()
+            }
+            Message::PicturesLoaded(repo, key, token, pictures) => {
+                let pane = self.pane_mut(&repo, key);
+                if let Some(pane) = pane.filter(|pane| pane.token == token) {
+                    pane.pictures = Some(pictures);
+                }
+                Task::none()
+            }
+            Message::PictureSplit(key, split) => {
+                let repo = self
+                    .current()
+                    .map(|tab| tab.path.clone())
+                    .unwrap_or_default();
+                if let Some(pane) = self.pane_mut(&repo, key) {
+                    pane.picture_split = split.clamp(0.0, 1.0);
                 }
                 Task::none()
             }
@@ -4837,13 +4876,15 @@ impl App {
                     pane.anchor = None;
                     pane.highlights = None;
                     pane.highlighted_dark = None;
+                    pane.pictures = None;
+                    pane.picture_split = 0.5;
                     pane.rebuild_rows(split);
                     if !keep_place {
                         pane.offset = 0.0;
                         pane.scroll_to.set(Some(0.0));
                     }
                 }
-                task = self.colour(repo, key);
+                task = Task::batch([self.load_pictures(repo, key), self.colour(repo, key)]);
             }
             Err(error) => {
                 pane.clear();
@@ -4859,6 +4900,39 @@ impl App {
             self.toast(ToastKind::Error, "Could not load diff", Some(error));
         }
         task
+    }
+
+    /// Reads both versions of the picture a pane's diff is of, unless it has them already.
+    fn load_pictures(&mut self, repo: &str, key: PaneKey) -> Task<Message> {
+        let Some(pane) = self.pane_mut(repo, key) else {
+            return Task::none();
+        };
+        let (Some(diff), Some(request)) = (&pane.diff, &pane.request) else {
+            return Task::none();
+        };
+        // An untracked file's diff says nothing about its content, so it may have changed.
+        let known = pane.pictures.is_some() && diff.status != "?";
+        if known || !diff.binary || !picture::is_picture(request.path()) {
+            return Task::none();
+        }
+        let (diff, token) = (Arc::clone(diff), pane.token);
+        let (path, worktree) = (request.path().to_owned(), request.worktree_side());
+        let at = repo.to_owned();
+        let repo = repo.to_owned();
+        Task::perform(
+            async move {
+                let (old, new) = queries::file_versions(&repo, &path, &diff, worktree)
+                    .await
+                    .unwrap_or((FileVersion::Unavailable, FileVersion::Unavailable));
+                tokio::task::spawn_blocking(move || Pictures::read(old, new))
+                    .await
+                    .unwrap_or(Pictures {
+                        old: picture::Side::Unreadable,
+                        new: picture::Side::Unreadable,
+                    })
+            },
+            move |pictures| Message::PicturesLoaded(at.clone(), key, token, Arc::new(pictures)),
+        )
     }
 
     /// Colours a pane's diff for the current theme, unless it already has them. Colours are made
