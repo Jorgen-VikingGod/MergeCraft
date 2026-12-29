@@ -41,6 +41,11 @@ One native program written in Rust, driving the <code>git</code> you already hav
 <td align="center"><img src="docs/screenshots/settings.png" width="300" alt="Settings with a page per topic"><br>Settings</td>
 <td align="center"><img src="docs/screenshots/diff-menu.png" width="300" alt="The menu of a changed line in a diff: stage, discard or stash the line or the hunk, or copy them"><br>Line and hunk menu</td>
 </tr>
+<tr>
+<td></td>
+<td align="center"><img src="docs/screenshots/picture-diff.png" width="300" alt="The diff of a changed picture: the old version left of a divider, the new one right of it"><br>Picture diff</td>
+<td></td>
+</tr>
 </table>
 
 <p align="center">

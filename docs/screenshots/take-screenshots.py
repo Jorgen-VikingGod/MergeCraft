@@ -39,6 +39,7 @@ EXPECTED_SIZE = (1920, 1200)
 # name: the file in docs/screenshots (without .png)
 # theme: "dark" or "light"
 # open: MERGECRAFT_SHOT_OPEN, or None for the history as it opens
+# picture: Aurora also has a changed picture, the only file not staged
 # env: more environment for the app; "{base}" becomes the commit feature/solar-power started from
 SHOTS = [
     {"name": "history-dark", "theme": "dark", "open": None},
@@ -56,6 +57,7 @@ SHOTS = [
     },
     {"name": "commit-menu", "theme": "dark", "open": "branch-menu"},
     {"name": "diff-menu", "theme": "dark", "open": "changes,diff-menu"},
+    {"name": "picture-diff", "theme": "dark", "open": "changes", "picture": True},
     {"name": "settings", "theme": "dark", "open": "settings"},
 ]
 
@@ -86,6 +88,17 @@ def make_repo():
         stdout=subprocess.DEVNULL)
 
 
+def change_picture():
+    """Commits a picture and changes it: this README's light history, then its dark one."""
+    target = os.path.join(REPO, "docs", "window.png")
+    git("checkout", "--", "README.md")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copyfile(os.path.join(HERE, "history-light.png"), target)
+    git("add", "docs/window.png")
+    git("commit", "-q", "-m", "Add a picture of the window", "--", "docs/window.png")
+    shutil.copyfile(os.path.join(HERE, "history-dark.png"), target)
+
+
 def png_size(path):
     with open(path, "rb") as file:
         head = file.read(24)
@@ -104,6 +117,8 @@ def save(picture, target):
 
 def take(shot, app, out):
     make_repo()
+    if shot.get("picture"):
+        change_picture()
     base = git("merge-base", "HEAD", "main")
     config = os.path.join(WORK, "config", shot["name"])
     shutil.rmtree(config, ignore_errors=True)
