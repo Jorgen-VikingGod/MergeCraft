@@ -161,6 +161,8 @@ cd crates/mergecraft-ui && cargo packager --release --formats deb,appimage   # i
 - craft-libs builds on storytold's egui and winit forks. The root `Cargo.toml` patches every egui crate
   and winit to them (`[patch.crates-io]`); the revisions must be the ones in the root `Cargo.toml` of
   craft-libs at the pinned commit, or two egui versions end up in one build. Move them with the pin.
+  The `kurbo`, `linesweeper`, `simplecss` and `usvg` patches come from craft-libs itself (its repaired
+  copies): keep them on the same commit as the craft pins.
 - Files that belong to the user (settings, the recent list, a file in the working tree) are saved with
   craft-atomic (`store::write_private`, `craft_atomic::atomic_write`), so a failed save leaves the old file.
 
