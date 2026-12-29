@@ -768,6 +768,8 @@ fn diff_flags(options: &DiffOptions) -> Vec<String> {
         format!("-U{}", options.context.clamp(0, 1000)),
         "-M".to_owned(),
         "--no-ext-diff".to_owned(),
+        // Whole object names, so that `file_versions` can read the blobs without guessing.
+        "--full-index".to_owned(),
     ];
     match options.whitespace {
         Whitespace::Show => {}
@@ -1059,6 +1061,116 @@ pub fn untracked_file_diff(repo: &str, path: &str) -> Result<Option<FileDiff>> {
         return Ok(Some(parsers::untracked_diff(path, &std::fs::read(file)?)));
     }
     Ok(None)
+}
+
+/// The largest file read for a preview.
+const MAX_VERSION: u64 = 64 * 1024 * 1024;
+
+/// The whole file at `path` on both sides of its `diff`, for showing what isn't text. The blobs
+/// are the ones git named in the diff; `worktree` is the side that is the file on disk, if any.
+pub async fn file_versions(
+    repo: &str,
+    path: &str,
+    diff: &FileDiff,
+    worktree: Option<DiffSide>,
+) -> Result<(FileVersion, FileVersion)> {
+    if diff.status == "?" {
+        return Ok((FileVersion::Absent, version_on_disk(repo, path)?));
+    }
+    let Some((old, new)) = diff.blobs() else {
+        return Ok((FileVersion::Unavailable, FileVersion::Unavailable));
+    };
+    let on_disk = |side| worktree == Some(side);
+    let wanted: Vec<&str> = [(old, DiffSide::Old), (new, DiffSide::New)]
+        .into_iter()
+        .filter(|(id, side)| id.is_some() && !on_disk(*side))
+        .filter_map(|(id, _)| id)
+        .collect();
+    let mut blobs = read_blobs(repo, &wanted).await?.into_iter();
+    let mut version = |id: Option<&str>, side| match id {
+        None => Ok(FileVersion::Absent),
+        Some(_) if on_disk(side) => version_on_disk(repo, path),
+        Some(_) => Ok(blobs.next().unwrap_or(FileVersion::Unavailable)),
+    };
+    Ok((version(old, DiffSide::Old)?, version(new, DiffSide::New)?))
+}
+
+fn version_on_disk(repo: &str, path: &str) -> Result<FileVersion> {
+    let file = paths::inside(repo, path)
+        .ok_or_else(|| Error::Invalid(format!("Path escapes repository: {path}")))?;
+    match std::fs::metadata(&file) {
+        Ok(data) if data.is_file() && data.len() > MAX_VERSION => {
+            Ok(FileVersion::TooLarge(data.len()))
+        }
+        Ok(data) if data.is_file() => Ok(FileVersion::Bytes(std::fs::read(file)?)),
+        _ => Ok(FileVersion::Unavailable),
+    }
+}
+
+/// The blobs with these object names, in order. Their sizes are asked for first, so that a huge
+/// one is never read.
+async fn read_blobs(repo: &str, ids: &[&str]) -> Result<Vec<FileVersion>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ask = |ids: &[&str]| {
+        ids.iter()
+            .flat_map(|id| [*id, "\n"])
+            .collect::<String>()
+            .into_bytes()
+    };
+    let input = ask(ids);
+    let options = Options {
+        stdin: Some(&input),
+        ..Options::default()
+    };
+    let sizes = run(repo, &["cat-file", "--batch-check"], options).await?;
+    let sizes: Vec<Option<u64>> = sizes
+        .out()
+        .lines()
+        .map(|line| match line.split(' ').collect::<Vec<_>>()[..] {
+            [_, "blob", size] => size.parse().ok(),
+            _ => None,
+        })
+        .collect();
+    let small: Vec<&str> = ids
+        .iter()
+        .zip(&sizes)
+        .filter(|(_, size)| size.is_some_and(|size| size <= MAX_VERSION))
+        .map(|(id, _)| *id)
+        .collect();
+    let content = if small.is_empty() {
+        Vec::new()
+    } else {
+        let input = ask(&small);
+        let options = Options {
+            stdin: Some(&input),
+            ..Options::default()
+        };
+        run(repo, &["cat-file", "--batch"], options).await?.stdout
+    };
+    // Each blob follows a line with its name, type and size, and ends with a line break.
+    let mut rest = content.as_slice();
+    Ok(ids
+        .iter()
+        .enumerate()
+        .map(|(index, _)| match sizes.get(index).copied().flatten() {
+            None => FileVersion::Unavailable,
+            Some(size) if size > MAX_VERSION => FileVersion::TooLarge(size),
+            Some(size) => {
+                let size = size as usize;
+                let start = rest.iter().position(|byte| *byte == b'\n').map(|at| at + 1);
+                let blob = start.and_then(|start| rest.get(start..start + size));
+                match (start, blob) {
+                    (Some(start), Some(blob)) => {
+                        rest = rest.get(start + size + 1..).unwrap_or_default();
+                        FileVersion::Bytes(blob.to_vec())
+                    }
+                    _ => FileVersion::Unavailable,
+                }
+            }
+        })
+        .collect())
 }
 
 /// Runs git only when `wanted`; every git started costs, most of all on Windows.

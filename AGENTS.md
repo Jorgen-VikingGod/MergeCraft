@@ -43,6 +43,7 @@ mergecraft-ui (egui 0.37, craft-ui) ──function calls──►  mergecraft-co
 | `crates/mergecraft-ui/src/actions.rs` | `Action`: user-facing commands with their dialogs, and all context menus (`commit_menu_items()`) |
 | `crates/mergecraft-ui/src/form.rs`, `menu.rs` | Modal forms; context menus and the menu bar as plain data (`MenuItem`) |
 | `crates/mergecraft-ui/src/logic.rs` | UI decisions that need no toolkit, so they can be tested directly |
+| `crates/mergecraft-ui/src/picture.rs`, `views/picture.rs` | Picture diffs: decoding both versions (`queries::file_versions`) off the UI thread; the old and new version with the divider |
 | `crates/mergecraft-ui/src/theme.rs`, `views/widgets.rs`, `views/icon.rs` | Colours and egui styling; shared widgets; SVG icons |
 | `crates/mergecraft-ui/src/views/` | Everything drawn on screen: `shell`, `sidebar`, `history`, `graph_cell`, `details`, `changes`, `diff`, `overlays`, `popups`, `dialog`, `widgets` |
 | `crates/mergecraft-ui/src/environment.rs`, `instance.rs`, `settings.rs` | Env for git when not started from a terminal; single-window hand-over; `config.toml` (craft-settings, reads an old `settings.json` once) |

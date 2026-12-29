@@ -15,6 +15,7 @@ pub mod i18n;
 pub mod instance;
 pub mod logic;
 pub mod menu;
+pub mod picture;
 pub mod settings;
 pub mod task;
 pub mod theme;

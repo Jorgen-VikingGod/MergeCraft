@@ -489,9 +489,19 @@ pub fn view(
             text(ui, title, 13.0, c.text);
         });
         ui.spacing_mut().item_spacing.x = 4.0;
-        super::widgets::mono(ui, format!("+{added}"), 12.0, c.diff_add_text);
-        super::widgets::mono(ui, format!("−{removed}"), 12.0, c.diff_del_text);
+        if !diff.binary {
+            super::widgets::mono(ui, format!("+{added}"), 12.0, c.diff_add_text);
+            super::widgets::mono(ui, format!("−{removed}"), 12.0, c.diff_del_text);
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // How lines are shown means nothing for a file without lines.
+            if diff.binary {
+                if let Some(actions) = actions {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    actions(ui);
+                }
+                return;
+            }
             if let Some(chosen) = segmented(ui, look, ["Unified", "Split"], usize::from(split)) {
                 cx.send(Message::SetSplit(chosen == 1));
             }
@@ -513,7 +523,7 @@ pub fn view(
                     cx.send(Message::SetSyncScroll(!on));
                 }
             }
-            if crate::logic::hides_lines(&diff.hunks, pane.context) && !diff.binary {
+            if crate::logic::hides_lines(&diff.hunks, pane.context) {
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
                 super::widgets::icon_in(ui, look, &response, rect, "unfold", 14.0, true);
@@ -554,6 +564,11 @@ pub fn view(
     });
     hline(ui, look);
     if diff.binary {
+        let path = diff.new_path.as_deref().or(diff.old_path.as_deref());
+        if path.is_some_and(crate::picture::is_picture) {
+            super::picture::view(ui, cx, pane, key);
+            return;
+        }
         placeholder(ui, look, "Binary file — no text diff available");
         return;
     }

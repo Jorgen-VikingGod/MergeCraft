@@ -73,6 +73,9 @@ Craft apps.
   git's line-matching algorithm (Myers, minimal, patience, histogram). The ↕ button above a diff shows
   20 more unchanged lines around each change, until the whole file shows. The sides of a side-by-side
   diff scroll together; the link button above it lets each scroll on its own.
+- **Picture diffs**: a changed PNG, JPEG, GIF, WebP, BMP or ICO shows its old and new version on top of each
+  other, with a divider to drag between them. The frame is green for a new picture, red for a deleted one and
+  yellow for a changed one.
 - **Columns**: right-click the column header to choose author, date, commit and a Changes column (lines
   added and removed); drag the date and author columns' left edge to resize them.
 - **Hide or solo branches** with the eye and filter icons on a branch's row in the sidebar, or from its
@@ -307,6 +310,8 @@ banner with Continue / Skip / Abort and can be resolved in the built-in conflict
   Staging works on the longer hunks too.
 - **Unified or Split**: side by side, both sides scroll together. The link button next to it (or
   *Settings › Diffs*) lets each side scroll on its own.
+- For a changed **picture**, drag the divider: the old version is on its left, the new one on its right. A click
+  moves the divider there.
 - *Settings › Diffs* sets the lines of context, leaves out whitespace or blank lines, chooses git's
   line-matching algorithm, and turns off highlighting the words that changed. While whitespace or blank
   lines are left out, lines can't be picked: the diff no longer matches the file exactly.
