@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Tue, 29 Dec 2026 21:23:03 +0000
+Label: MergeCraft
+Origin: MergeCraft
+Suite: stable
+MD5Sum:
+ d0c303745002b20981754a55ad77900e              144 Release
+ 350220f5cea90c0c485bf6c558912d8f            10617 main/binary-amd64/Packages
+ bf337108b99788b29e654180dab0dc68             3314 main/binary-amd64/Packages.gz
+SHA1:
+ 91633f19f698c9ab82ad692acc4d3149bb8117fa              144 Release
+ e4fdcc7eaa21371e9335d69d5462fee32fca084a            10617 main/binary-amd64/Packages
+ 52422ee4200a9dd6af4ca07b3d9a90d4a60ac232             3314 main/binary-amd64/Packages.gz
+SHA256:
+ 8bd29177eb0056a3514dba803836638dce9c2e573708f6ecc97f82f546b35535              144 Release
+ 6dda086e2ef1cf3fc9c2306624f14727819729088a33cc2d20bad9270d003281            10617 main/binary-amd64/Packages
+ 65abf403d2f3e9166251765aa3af622a8211e2b5c0c665710132695bad11e820             3314 main/binary-amd64/Packages.gz
+SHA512:
+ 72eb71e1faa4db121628b3a865be880411cffe3999d59e935707b6deb2000b3f2b111c0715db3063af0a0312aa44dedf868e7367598d6ced66e9039a165190cb              144 Release
+ 121e38c798d4dbda6ca7838d72169cc9caea3c15b48c87db6c702b61ca18c10ef27764fd3f0c6f08e0933b38127db1f40a9fbb5da285eaf1dcf7da4907d043bf            10617 main/binary-amd64/Packages
+ 245ef2ae39313196db4ae3a9beea2c3a086d0bc7d55c4605ec296ea3c5353fe433e8891731c5566b6cef79a9c6de7dba13c6fbc89d77241d72add26c2d3f94e3             3314 main/binary-amd64/Packages.gz
